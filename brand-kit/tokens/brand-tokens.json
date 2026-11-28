@@ -1,0 +1,62 @@
+{
+  "brand": "MCPicnic",
+  "route": "Exchange Jack",
+  "color": {
+    "core": {
+      "charcoal": {
+        "value": "#1E1D1B",
+        "role": "Primary ink, light-mode mark & wordmark, dark-mode canvas"
+      },
+      "parchment": {
+        "value": "#F2ECE0",
+        "role": "Primary paper canvas, dark-mode mark & wordmark"
+      },
+      "vermilion": {
+        "value": "#D94126",
+        "role": "Active patch plug, scoped authorization signal, primary accent"
+      }
+    },
+    "surface": {
+      "light": {
+        "canvas": "#F2ECE0",
+        "elevated": "#FAF7F1",
+        "border": "#DDD5C6",
+        "muted": "#5C5852"
+      },
+      "dark": {
+        "canvas": "#1E1D1B",
+        "elevated": "#141312",
+        "border": "#312F2B",
+        "muted": "#A9A295"
+      }
+    },
+    "semantic": {
+      "patched": "#D94126",
+      "open": "#1E1D1B",
+      "success": "#2A7B56",
+      "warning": "#C87A19",
+      "danger": "#B83227"
+    }
+  },
+  "typography": {
+    "wordmark": {
+      "family": "IBM Plex Mono",
+      "weight": 500,
+      "casing": "MCPicnic",
+      "tracking": "0.023em"
+    },
+    "mono": {
+      "family": "IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace"
+    },
+    "sans": {
+      "family": "IBM Plex Sans, -apple-system, BlinkMacSystemFont, sans-serif"
+    }
+  },
+  "mark": {
+    "viewBox": "0 0 48 48",
+    "minSizePx": 16,
+    "clearspaceRatio": 0.25,
+    "tilePaddingRatio": 0.21875
+  },
+  "fullName": "Model Context Picnic"
+}

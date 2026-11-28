@@ -1,0 +1,40 @@
+/* MCPicnic — Exchange Jack Brand Tokens */
+:root {
+  /* Core palette */
+  --mp-charcoal: #1E1D1B;
+  --mp-parchment: #F2ECE0;
+  --mp-vermilion: #D94126;
+
+  /* Semantic surfaces (light default) */
+  --mp-bg: #F2ECE0;
+  --mp-surface: #FAF7F1;
+  --mp-fg: #1E1D1B;
+  --mp-fg-muted: #5C5852;
+  --mp-border: #DDD5C6;
+  --mp-accent: #D94126;
+  --mp-accent-fg: #FFFFFF;
+
+  /* Typography */
+  --mp-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --mp-font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+[data-theme="dark"] {
+  --mp-bg: #1E1D1B;
+  --mp-surface: #141312;
+  --mp-fg: #F2ECE0;
+  --mp-fg-muted: #A9A295;
+  --mp-border: #312F2B;
+  --mp-accent: #D94126;
+  --mp-accent-fg: #FFFFFF;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --mp-bg: #1E1D1B;
+    --mp-surface: #141312;
+    --mp-fg: #F2ECE0;
+    --mp-fg-muted: #A9A295;
+    --mp-border: #312F2B;
+  }
+}

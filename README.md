@@ -1,5 +1,10 @@
 # MCPicnic (Model Context Picnic)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand-kit/raster/social/mcpicnic-readme-header-dark@2x.png">
+  <img src="brand-kit/raster/social/mcpicnic-readme-header-light@2x.png" alt="MCPicnic" width="960">
+</picture>
+
 MCPicnic is an open-source hub that connects your tools to AI assistants through the Model Context Protocol (MCP). Plugins can bring in tools that lack their own MCP server. Pair a tool once and choose what each assistant can do with it.
 
 **Project status:** The private pilot has verified WhatsApp inbox discovery and a single approved self-message through Claude. This repository contains the proposed adapter contracts and example manifests.
@@ -21,5 +26,7 @@ An **inbox adapter** maintains a paired messaging session and implements operati
 Read and Write are independent permissions on each inbox. Phase 1 aims to support both. Delete requires a separately specified capability and an explicit grant before it can ship. The project accepts no product telemetry, including from adapters.
 
 Start with the [adapter protocol](contracts/protocol.md), the [manifest schema](contracts/manifest.schema.json), and the [message operation schemas](contracts/tools.schema.json). The [example manifests](contracts/examples/) describe phase 1 design targets.
+
+The [brand kit](brand-kit/README.md) includes logos, app icons and social images.
 
 Released under the [MIT license](LICENSE).

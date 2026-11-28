@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MCPicnic — Exchange Jack Brand Kit</title>
+  <link rel="icon" href="./raster/favicon/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./tokens/brand-tokens.css" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--mp-bg);
+      color: var(--mp-fg);
+      font-family: var(--mp-font-mono);
+      line-height: 1.5;
+      transition: background 180ms ease, color 180ms ease;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 48px 28px 96px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 20px; padding-bottom: 28px; border-bottom: 1px solid var(--mp-border);
+    }
+    .brand-row { display: flex; align-items: center; gap: 16px; }
+    .tag {
+      font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--mp-fg-muted);
+    }
+    button.toggle {
+      font-family: var(--mp-font-mono); font-size: 12px; letter-spacing: 0.1em;
+      text-transform: uppercase; padding: 10px 16px; cursor: pointer;
+      background: transparent; color: var(--mp-fg); border: 1px solid var(--mp-border);
+      border-radius: 6px;
+    }
+    button.toggle:hover { border-color: var(--mp-accent); color: var(--mp-accent); }
+    h2 {
+      margin: 56px 0 20px; font-size: 13px; letter-spacing: 0.16em;
+      text-transform: uppercase; color: var(--mp-fg-muted);
+    }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 20px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+    .card {
+      border: 1px solid var(--mp-border); border-radius: 10px; padding: 28px;
+      background: var(--mp-surface);
+    }
+    .card.light-stage { background: #F2ECE0; color: #1E1D1B; border-color: #DDD5C6; }
+    .card.dark-stage { background: #1E1D1B; color: #F2ECE0; border-color: #312F2B; }
+    .label { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; opacity: 0.65; margin-bottom: 18px; }
+    .scales { display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap; }
+    .scale-item { display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 11px; opacity: 0.75; }
+    .swatch {
+      border: 1px solid var(--mp-border); border-radius: 10px; overflow: hidden;
+      background: var(--mp-surface); cursor: pointer;
+    }
+    .swatch-fill { height: 84px; }
+    .swatch-meta { padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+    .banner { width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid var(--mp-border); }
+    .lockup-img { max-width: 100%; height: auto; display: block; }
+    .avatar-row { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
+    .avatar-row img { display: block; }
+    .circle-mask { border-radius: 999px; }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; padding: 10px 16px;
+      background: #1E1D1B; color: #F2ECE0; border: 1px solid #312F2B;
+      border-radius: 6px; font-size: 12px; opacity: 0; pointer-events: none;
+      transition: opacity 160ms ease;
+    }
+    .toast.show { opacity: 1; }
+    @media (max-width: 460px) {
+      .wrap { padding: 25px 16px 56px; }
+      .card { min-width: 0; padding: 16px; }
+      .card img { max-width: 100%; }
+      .scale-row, .avatar-row { flex-wrap: wrap; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand-row">
+        <img src="./raster/favicon/favicon.svg" width="36" height="36" alt="MCPicnic mark" />
+        <div>
+          <div style="font-size:18px;font-weight:600;letter-spacing:0.12em;">MCPicnic</div>
+          <div class="tag">Model Context Picnic · Exchange Jack</div>
+        </div>
+      </div>
+      <button class="toggle" id="themeBtn" type="button">Toggle Light / Dark</button>
+    </header>
+
+    <h2>01 · Mark Scale Stress Test (16 px → 96 px)</h2>
+    <div class="grid-2">
+      <div class="card light-stage">
+        <div class="label">Light Surface (#F2ECE0)</div>
+        <div class="scales">
+          <div class="scale-item"><img src="./svg/mark/mcpicnic-mark-light.svg" width="16" height="16" alt="16px" /><span>16px</span></div>
+          <div class="scale-item"><img src="./svg/mark/mcpicnic-mark-light.svg" width="24" height="24" alt="24px" /><span>24px</span></div>
+          <div class="scale-item"><img src="./svg/mark/mcpicnic-mark-light.svg" width="32" height="32" alt="32px" /><span>32px</span></div>
+          <div class="scale-item"><img src="./svg/mark/mcpicnic-mark-light.svg" width="48" height="48" alt="48px" /><span>48px</span></div>
+          <div class="scale-item"><img src="./svg/mark/mcpicnic-mark-light.svg" width="96" height="96" alt="96px" /><span>96px</span></div>
+        </div>
+      </div>
+      <div class="card dark-stage">
+        <div class="label">Dark Surface (#1E1D1B)</div>
+        <div class="scales">
+          <div class="scale-item"><img src="./svg/mark/mcpicnic-mark-dark.svg" width="16" height="16" alt="16px" /><span>16px</span></div>
+          <div class="scale-item"><img src="./svg/mark/mcpicnic-mark-dark.svg" width="24" height="24" alt="24px" /><span>24px</span></div>
+          <div class="scale-item"><img src="./svg/mark/mcpicnic-mark-dark.svg" width="32" height="32" alt="32px" /><span>32px</span></div>
+          <div class="scale-item"><img src="./svg/mark/mcpicnic-mark-dark.svg" width="48" height="48" alt="48px" /><span>48px</span></div>
+          <div class="scale-item"><img src="./svg/mark/mcpicnic-mark-dark.svg" width="96" height="96" alt="96px" /><span>96px</span></div>
+        </div>
+      </div>
+    </div>
+
+    <h2>02 · Pure-Vector Lockups (Zero Font Dependencies)</h2>
+    <div class="grid-2">
+      <div class="card light-stage">
+        <div class="label">Horizontal &amp; Stacked · Light</div>
+        <img class="lockup-img" src="./svg/lockup/mcpicnic-lockup-horizontal-light.svg" width="320" alt="Horizontal light lockup" style="margin-bottom:28px;" />
+        <img class="lockup-img" src="./svg/lockup/mcpicnic-lockup-stacked-light.svg" width="180" alt="Stacked light lockup" />
+      </div>
+      <div class="card dark-stage">
+        <div class="label">Horizontal &amp; Stacked · Dark</div>
+        <img class="lockup-img" src="./svg/lockup/mcpicnic-lockup-horizontal-dark.svg" width="320" alt="Horizontal dark lockup" style="margin-bottom:28px;" />
+        <img class="lockup-img" src="./svg/lockup/mcpicnic-lockup-stacked-dark.svg" width="180" alt="Stacked dark lockup" />
+      </div>
+    </div>
+
+    <h2>03 · Avatars &amp; Desktop App Icons</h2>
+    <div class="card">
+      <div class="avatar-row">
+        <div class="scale-item"><img src="./raster/avatars/avatar-light-512.png" width="96" height="96" alt="Light avatar square" /><span>Square Light</span></div>
+        <div class="scale-item"><img class="circle-mask" src="./raster/avatars/avatar-light-512.png" width="96" height="96" alt="Light avatar circle" /><span>Circle Light</span></div>
+        <div class="scale-item"><img src="./raster/avatars/avatar-dark-512.png" width="96" height="96" alt="Dark avatar square" /><span>Square Dark</span></div>
+        <div class="scale-item"><img class="circle-mask" src="./raster/avatars/avatar-dark-512.png" width="96" height="96" alt="Dark avatar circle" /><span>Circle Dark</span></div>
+        <div class="scale-item"><img src="./raster/app-icon/app-icon-light-1024.png" width="96" height="96" alt="App icon light" /><span>macOS / iOS Light</span></div>
+        <div class="scale-item"><img src="./raster/app-icon/app-icon-dark-1024.png" width="96" height="96" alt="App icon dark" /><span>macOS / iOS Dark</span></div>
+      </div>
+    </div>
+
+    <h2>04 · Color Tokens (Click to Copy)</h2>
+    <div class="grid-3">
+      <div class="swatch" data-hex="#1E1D1B"><div class="swatch-fill" style="background:#1E1D1B;"></div><div class="swatch-meta"><span>Charcoal</span><strong>#1E1D1B</strong></div></div>
+      <div class="swatch" data-hex="#F2ECE0"><div class="swatch-fill" style="background:#F2ECE0;"></div><div class="swatch-meta"><span>Parchment</span><strong>#F2ECE0</strong></div></div>
+      <div class="swatch" data-hex="#D94126"><div class="swatch-fill" style="background:#D94126;"></div><div class="swatch-meta"><span>Vermilion</span><strong>#D94126</strong></div></div>
+    </div>
+
+    <h2>05 · Social, Open Graph &amp; GitHub README Headers</h2>
+    <div class="grid-2" style="margin-bottom:20px;">
+      <img class="banner" src="./raster/social/mcpicnic-og-light-1200x630.png" alt="OG card light" />
+      <img class="banner" src="./raster/social/mcpicnic-og-dark-1200x630.png" alt="OG card dark" />
+    </div>
+    <div class="grid-2">
+      <img class="banner" src="./raster/social/mcpicnic-readme-header-light@2x.png" alt="README header light" />
+      <img class="banner" src="./raster/social/mcpicnic-readme-header-dark@2x.png" alt="README header dark" />
+    </div>
+    <div class="grid-2">
+      <img class="banner" src="./raster/social/mcpicnic-github-banner-light-1280x640.png" alt="GitHub social preview, light" />
+      <img class="banner" src="./raster/social/mcpicnic-github-banner-dark-1280x640.png" alt="GitHub social preview, dark" />
+    </div>
+    <img class="banner" src="./svg/social/mcpicnic-form-header.svg" alt="MCPicnic pilot invite form header" />
+  </div>
+  <div class="toast" id="toast">Copied</div>
+  <script>
+    const root = document.documentElement;
+    document.getElementById("themeBtn").addEventListener("click", () => {
+      const dark = root.getAttribute("data-theme") === "dark";
+      root.setAttribute("data-theme", dark ? "light" : "dark");
+    });
+    const toast = document.getElementById("toast");
+    let timer;
+    document.querySelectorAll(".swatch").forEach((el) => {
+      el.addEventListener("click", () => {
+        const hex = el.dataset.hex;
+        navigator.clipboard?.writeText(hex);
+        toast.textContent = "Copied " + hex;
+        toast.classList.add("show");
+        clearTimeout(timer);
+        timer = setTimeout(() => toast.classList.remove("show"), 1400);
+      });
+    });
+  </script>
+</body>
+</html>
