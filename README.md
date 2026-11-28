@@ -1,18 +1,18 @@
-# Switchboard
+# MCPicnic (Model Context Picnic)
 
-Switchboard is a proposed open-source hub for connecting personal messaging inboxes to AI assistants. Pair an inbox once, then authorize each assistant to read or send messages on your behalf. Removing an assistant should leave your other connections intact.
+MCPicnic is an open-source hub that connects your tools to AI assistants through the Model Context Protocol (MCP). Plugins can bring in tools that lack their own MCP server. Pair a tool once and choose what each assistant can do with it.
 
-**Project status:** contract design. The repository contains the proposed interfaces and example manifests. Pairing, deployment, and assistant integrations are still to be implemented.
+**Project status:** The private pilot has verified WhatsApp inbox discovery and a single approved self-message through Claude. This repository contains the proposed adapter contracts and example manifests.
 
 ## Roadmap
 
 | Phase | Inboxes | Assistants |
 | --- | --- | --- |
-| 1 | WhatsApp | Claude Duet |
-| 2 | Add Google Messages for web | Claude Duet |
-| 3 | Both inboxes | Add OpenAI dots |
+| 1 | WhatsApp | Claude |
+| 2 | Add Google Messages for web | Claude |
+| 3 | Both inboxes | Add Codex |
 
-After phase 3, pause and reassess. Each integration has to work end to end in its named assistant before it is called supported. Switchboard is an independent project.
+After phase 3, pause and reassess. Each integration has to work end to end in its named assistant before it is called supported. MCPicnic is an independent project.
 
 ## How the pieces fit
 

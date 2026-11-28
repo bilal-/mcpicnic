@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Switchboard tool schemas",
+  "title": "MCPicnic tool schemas",
   "$comment": "Select the appropriate definition by JSON Pointer, e.g. #/$defs/send_message_input.",
   "$defs": {
     "Id": { "type": "string", "minLength": 1, "maxLength": 512 },

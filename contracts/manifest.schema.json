@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Switchboard adapter manifest",
+  "title": "MCPicnic adapter manifest",
   "type": "object",
   "required": ["contract_version", "id", "name", "kind", "operations"],
   "properties": {
