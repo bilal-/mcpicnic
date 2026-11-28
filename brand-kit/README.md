@@ -4,6 +4,8 @@ Complete vector, raster, favicon, desktop app icon, social banner, and design-to
 
 Open [`preview.html`](./preview.html) in any browser for an interactive visual specimen of every asset at light, dark, and 16 px scales.
 
+The MCPicnic brand is owned by [Miambi Consulting LLC](https://miambi.ai/). See the [brand usage guidelines](../TRADEMARKS.md).
+
 ---
 
 ## Core Identity
