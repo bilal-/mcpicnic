@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Switchboard adapter manifest",
+  "type": "object",
+  "required": ["contract_version", "id", "name", "kind", "operations"],
+  "properties": {
+    "contract_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
+    "name": { "type": "string", "minLength": 1 },
+    "kind": { "enum": ["inbox", "assistant"] },
+    "operations": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": { "enum": ["search_messages", "read_thread", "send_message"] }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": { "const": "inbox" },
+        "pairing_methods": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "enum": ["qr", "phone_confirmation"] }
+        }
+      },
+      "required": ["pairing_methods"]
+    },
+    {
+      "properties": {
+        "kind": { "const": "assistant" },
+        "transport": { "const": "mcp-streamable-http" },
+        "setup_docs": { "type": "string", "format": "uri", "pattern": "^https://" }
+      },
+      "required": ["transport", "setup_docs"]
+    }
+  ],
+  "unevaluatedProperties": false
+}

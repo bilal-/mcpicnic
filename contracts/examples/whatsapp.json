@@ -1,0 +1,8 @@
+{
+  "contract_version": 1,
+  "id": "whatsapp",
+  "name": "WhatsApp",
+  "kind": "inbox",
+  "operations": ["search_messages", "read_thread", "send_message"],
+  "pairing_methods": ["qr"]
+}
