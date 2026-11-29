@@ -23,9 +23,9 @@ After phase 3, pause and reassess. Each integration has to work end to end in it
 
 An **inbox adapter** maintains a paired messaging session and implements operations such as search or send. An **assistant adapter** describes how a client discovers those operations and authorizes access. Compatible assistants can use the same remote MCP endpoint. The **hub** owns user identity, grants, routing, and revocation.
 
-Read and Write are independent permissions on each inbox. Phase 1 aims to support both. Delete requires a separately specified capability and an explicit grant before it can ship. The project accepts no product telemetry, including from adapters.
+Permissions belong to each product and connection. Phase 1 uses the independent capabilities `messaging.read` and `messaging.send`. A future product action such as canceling a calendar event gets its own capability and consent. Adding an adapter operation never gives an existing assistant more authority. The project accepts no product telemetry, including from adapters.
 
-Start with the [adapter protocol](contracts/protocol.md), the [manifest schema](contracts/manifest.schema.json), and the [message operation schemas](contracts/tools.schema.json). The [example manifests](contracts/examples/) describe phase 1 design targets.
+Start with the [adapter protocol](contracts/protocol.md), the [manifest schema](contracts/manifest.schema.json), and the [message operation schemas](contracts/tools.schema.json). The [example manifests](contracts/examples/) describe phase 1 design targets. Run `uv run contracts/check.py` to validate the examples and capability contract cases.
 
 The [brand kit](brand-kit/README.md) includes logos, app icons and social images.
 

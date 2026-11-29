@@ -4,29 +4,56 @@
   "type": "object",
   "required": ["contract_version", "id", "name", "kind", "operations"],
   "properties": {
-    "contract_version": { "const": 1 },
+    "contract_version": { "const": 2 },
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
     "name": { "type": "string", "minLength": 1 },
-    "kind": { "enum": ["inbox", "assistant"] },
-    "operations": {
-      "type": "array", "minItems": 1, "uniqueItems": true,
-      "items": { "enum": ["search_messages", "read_thread", "send_message"] }
+    "kind": { "enum": ["inbox", "assistant"] }
+  },
+  "$defs": {
+    "capability_id": {
+      "type": "string", "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*)+$"
+    },
+    "tool_name": { "type": "string", "maxLength": 128, "pattern": "^[a-z][a-z0-9_]*$" },
+    "consent_text": {
+      "type": "object", "additionalProperties": false, "required": ["label", "description"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 }
+      }
     }
   },
   "oneOf": [
     {
       "properties": {
         "kind": { "const": "inbox" },
+        "capabilities": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/capability_id" },
+          "additionalProperties": { "$ref": "#/$defs/consent_text" }
+        },
+        "operations": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/tool_name" },
+          "additionalProperties": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": { "$ref": "#/$defs/capability_id" }
+          }
+        },
         "pairing_methods": {
           "type": "array", "minItems": 1, "uniqueItems": true,
           "items": { "enum": ["qr", "phone_confirmation"] }
         }
       },
-      "required": ["pairing_methods"]
+      "required": ["capabilities", "pairing_methods"]
     },
     {
       "properties": {
         "kind": { "const": "assistant" },
+        "operations": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "$ref": "#/$defs/tool_name" }
+        },
         "transport": { "const": "mcp-streamable-http" },
         "setup_docs": { "type": "string", "format": "uri", "pattern": "^https://" }
       },

@@ -1,8 +1,22 @@
 {
-  "contract_version": 1,
+  "contract_version": 2,
   "id": "whatsapp",
   "name": "WhatsApp",
   "kind": "inbox",
-  "operations": ["search_messages", "read_thread", "send_message"],
+  "capabilities": {
+    "messaging.read": {
+      "label": "Read messages",
+      "description": "Search messages and read conversations in this inbox."
+    },
+    "messaging.send": {
+      "label": "Send messages",
+      "description": "Send messages and replies from this inbox."
+    }
+  },
+  "operations": {
+    "search_messages": ["messaging.read"],
+    "read_thread": ["messaging.read"],
+    "send_message": ["messaging.send"]
+  },
   "pairing_methods": ["qr"]
 }

@@ -1,10 +1,10 @@
-# Adapter protocol, draft 1
+# Adapter protocol, draft 2
 
 This contract defines what an adapter must do regardless of its implementation language. The hub exposes MCP to assistants and calls inbox adapters internally. The draft leaves the internal process transport open. A Rust implementation and a Go implementation must produce the same observable behavior.
 
 ## Registration and compatibility
 
-Validate each manifest against [manifest.schema.json](manifest.schema.json) before loading it. An inbox declares its pairing methods and operations. An assistant declares its transport, setup documentation, and the operations it can expose. The hub rejects duplicate adapter IDs and unsupported contract versions. Packaging, release versions, and the negotiated MCP protocol version are independent of this contract version. The two example manifests are design targets.
+Validate each manifest against [manifest.schema.json](manifest.schema.json) before loading it. An inbox declares its pairing methods, capability catalog, and the capabilities each operation requires. An assistant declares its transport, setup documentation, and the operations it can expose. The hub rejects duplicate adapter IDs and unsupported contract versions. Packaging, release versions, and the negotiated MCP protocol version are independent of this contract version. Draft 2 changes the inbox manifest and permission identifiers. Reject unsupported versions explicitly. The published draft 1 examples are design artifacts. Any experimental grants that used its bare `read` or `write` values require fresh consent to the corresponding draft 2 capabilities.
 
 Registrations are operator-controlled. A manifest is descriptive metadata. Installing an adapter that handles credentials requires an explicit operator decision. Granting an assistant access cannot install code.
 
@@ -12,14 +12,28 @@ Registrations are operator-controlled. A manifest is descriptive metadata. Insta
 
 A **connection** is one user's paired inbox account. A **grant** binds one user's assistant authorization to permissions on one or more of that user's connections. Two logins to the same assistant product may have separate grants. If the assistant vendor shares one authorization across multiple bots, the UI must describe that account-level scope.
 
-| Tool name | Permission | Behavior |
-| --- | --- | --- |
-| list_inboxes | Any current permission on a connection | Return only granted, supported connections and their effective permissions. The hub implements this tool. |
-| search_messages | Read | Search the available history for one inbox. Return matches with opaque message and conversation IDs. |
-| read_thread | Read | Return a page of messages for one conversation in one inbox. |
-| send_message | Write | Send one text message to a known conversation. Require a caller-provided idempotency key. |
+### Capability registration
 
-For each call, intersect the user's grant with both adapters' supported operations. Derive the user and grant from validated authorization. Resolve every connection, conversation, message, and cursor within that scope. Reject a foreign ID without revealing whether it exists. A write-only grant can send to an already known conversation ID, but cannot enumerate threads or search for recipients. Sending grants no deletion rights. Adding a future delete tool never expands existing grants.
+A capability is one named authority over one connection. Its **ID** is stable, case-sensitive, and namespaced. Its **label and description** tell the user what granting it allows. The consent UI renders those strings, while grants and server checks use exact IDs. Dots delimit the namespace and action. They imply no inheritance. Wildcards, prefixes, and localized display labels are invalid grant entries.
+
+The hub reserves the `messaging` namespace. Draft 2 defines `messaging.read` for searching and reading messages and `messaging.send` for sending messages. An operator-installed adapter may register capabilities under its own adapter ID, such as `whatsapp.react`. Other shared namespaces require an explicit hub definition. Registration must reject undefined references, an unowned namespace, a redefinition of a reserved operation, or an extension tool name that conflicts with a different installed operation. Every executable operation needs a registered handler, input and result schemas, and a nonempty capability requirement. JSON Schema verifies manifest shape. The hub must also perform these registry checks before enabling an adapter.
+
+The inbox manifest maps each tool name to **all** the capability IDs required to run it. Shared tools must at least require the canonical IDs below. The assistant manifest lists tool names its integration can expose. Listing a tool conveys no authority. A product may add tools and capabilities without changing the manifest schema.
+
+| Phase 1 tool | Required authority on the target connection | Behavior |
+| --- | --- | --- |
+| list_inboxes | At least one currently authorized and usable operation | The hub returns visible connections and their effective capability IDs. This discovery tool is reserved to the hub. |
+| search_messages | `messaging.read` | Search the available history for one inbox. Return matches with opaque message and conversation IDs. |
+| read_thread | `messaging.read` | Return a page of messages for one conversation in one inbox. |
+| send_message | `messaging.send` | Send one text message to a known conversation. Require a caller-provided idempotency key. |
+
+For example, two future products might each offer a mutation. A WhatsApp reaction tool could require `whatsapp.react`, while a calendar's event-cancellation tool could require `calendar.cancel_event`. Each would have its own user-facing explanation, registered tool definition, and explicit grant on the relevant connection. Neither authority follows from `messaging.send`. These product extensions illustrate the contract only.
+
+### Consent, enforcement, and upgrades
+
+Store the exact approved capability IDs for each grant and connection. If the UI offers a preset such as “Read and send,” expand it to a displayed list at consent and persist that selection. Re-evaluating an old preset after an upgrade would silently broaden access. New capabilities start ungranted. Reserve a new ID and request consent before broadening the meaning of an existing capability, including making a new side effect reachable under it. Keep retired IDs reserved. Disable their operations immediately and clear affected grants. Re-enabling retired authority requires fresh consent.
+
+For every call, derive the user and grant from validated authorization. Resolve the connection and operation on the server, confirm that both adapters support that operation, and check every required ID against the live exact grant for that connection. Reject any unregistered capability or operation, missing required grant, or disabled handler. Check nested IDs and cursors within the same connection. A foreign ID must not reveal whether it exists. The `permissions` field returned by `list_inboxes` contains only the granted IDs used by that assistant's currently executable operations. A send-only grant can send to an already known conversation ID. It cannot search for recipients or delete messages.
 
 ## Inbox adapter
 
@@ -61,8 +75,9 @@ When an official connector arrives, compare the account type, operations, and as
 Before an implementation is called compatible, exercise these cases with synthetic accounts:
 
 1. Pair two users whose inboxes contain a conversation with the same name. Cross-user search, thread IDs, send destinations, and replayed cursors cannot cross the boundary.
-2. Grant Read for one assistant and Write for another. A read-only send and a write-only search must each fail even when called directly.
+2. Grant `messaging.read` for one assistant and `messaging.send` for another. A read-only send and a write-only search must each fail even when called directly.
 3. Submit two concurrent sends with one key. Observe one provider dispatch. Simulate a crash after dispatch and verify the retry reports uncertainty or the original result.
 4. Revoke one assistant, then repeat a previously successful call. It must fail while another authorized assistant still works.
 5. Restart the adapter, page through partial history, then unlink during reconnect. Confirm the session resumes once after restart and stays disconnected after unlink.
 6. Inspect network traffic and persisted data during pairing, reads, sends, and failures. Verify no telemetry is emitted and that failed calls leave no search or message content in logs.
+7. Grant a read-and-send preset on one connection, register a new product action, and confirm direct calls to it fail until the user explicitly grants its exact capability. A label change, matching prefix, or grant on another connection cannot authorize it.
