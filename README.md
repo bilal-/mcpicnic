@@ -7,7 +7,7 @@
 
 MCPicnic is an open-source hub that connects your tools to AI assistants through the Model Context Protocol (MCP). Plugins can bring in tools that lack their own MCP server. Pair a tool once and choose what each assistant can do with it.
 
-**Project status:** The private pilot has verified WhatsApp inbox discovery and a single approved self-message through Claude. This repository contains the proposed adapter contracts and example manifests.
+**Project status:** The private pilot has verified WhatsApp inbox discovery and a single approved self-message through Claude. This repository contains the adapter contracts and a [self-hostable WhatsApp pairing service](adapters/whatsapp/README.md). The service lets one user link several named accounts, check their status, and unlink each independently. Assistant access to those accounts is a separate step.
 
 ## Roadmap
 
