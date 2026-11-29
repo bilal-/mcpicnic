@@ -12,6 +12,10 @@ You can ask us to withdraw your request or delete your response through [the pro
 
 Pairing links a tool to MCPicnic. A separate grant controls which actions an assistant can take. For example, when an authorized assistant searches WhatsApp, the search goes to the connector and matching message excerpts may be returned to that assistant. Consider the contents of those excerpts when granting access. Your messaging provider and assistant handle data they receive under their own privacy policies.
 
+The WhatsApp adapter keeps each account’s label and linked-device credentials so it can reconnect after a restart. You can unlink each account independently. If WhatsApp cannot confirm the unlink, remove the device under **Linked devices** on your phone. The pairing code is shown only to the signed-in owner and is drawn in the browser.
+
+WhatsApp receives linked-device traffic when you pair. The library we use also sends WhatsApp a time-derived session identifier after a successful pairing. That notice contains no message text or search history. The [adapter documentation](adapters/whatsapp/README.md) describes this provider behavior.
+
 ## Telemetry
 
 MCPicnic and its plugins must collect no product telemetry. This includes analytics, message-search histories, tool-call histories, and automatic crash uploads. Pairing state and permission grants serve a different purpose: they let the connector stay paired and enforce the access you chose. The [adapter protocol](contracts/protocol.md) describes those requirements.
