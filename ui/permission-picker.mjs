@@ -21,7 +21,7 @@ export function permissionPicker(account, onChange) {
   const field = element('fieldset', 'pp-account');
   field.disabled = account.status === 'needs_pairing' || !capabilities.length;
   const legend = element('legend', 'pp-legend');
-  legend.append(element('strong', '', account.label), element('span', 'pp-provider', account.app_id === 'whatsapp' ? 'WhatsApp' : account.app_id));
+  legend.append(element('strong', '', account.label), ' ', element('span', 'pp-provider', account.app_id === 'whatsapp' ? 'WhatsApp' : account.app_id));
   field.append(legend);
   const selected = () => field.disabled ? [] : capabilities.filter(cap => chosen.has(cap.id)).map(cap => cap.id);
   const byId = new Map(capabilities.map(cap => [cap.id, cap]));
