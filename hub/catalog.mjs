@@ -46,7 +46,7 @@ const descriptions = {
   ],
   whatsapp_list_observed_pins: [
     'Observe new WhatsApp message pins',
-    'Start or refresh a five-minute watch for new time-bounded pin events in one known conversation. Returns only opaque IDs and timestamps; it does not list historical pins or read pinned messages. Unpins and expiry remove observed entries.'
+    'Start or refresh a five-minute watch for new time-bounded pin events in one known conversation. Returns opaque IDs and timestamps. If this assistant also has message read access on this account, a pin target ID can match a message already in the local index. Other grants get private observation IDs. Historical pins and pinned message content are unavailable from this tool. Unpins and expiry remove observed entries.'
   ],
   whatsapp_get_chat_settings: [
     'Check WhatsApp chat pin and archive settings',

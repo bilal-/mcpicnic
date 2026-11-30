@@ -2,7 +2,7 @@ import { hash, readBody, validConnection } from './common.mjs';
 import { apps } from './catalog.mjs';
 
 // New provider implementations register here. The HTTP origin and credentials are deployment configuration.
-async function whatsappRequest(env, subject, path, fetcher, grant, body, directoryCapability) {
+async function whatsappRequest(env, subject, path, fetcher, grant, body, access = {}) {
   const upstream = new URL(env.WHATSAPP_ADAPTER_ORIGIN);
   if (upstream.protocol !== 'https:' || upstream.href !== upstream.origin + '/' || !env.WHATSAPP_ADAPTER_TOKEN)
     throw Error('Unconfigured adapter');
@@ -12,7 +12,8 @@ async function whatsappRequest(env, subject, path, fetcher, grant, body, directo
     'X-MCPicnic-Owner': await hash('mcpicnic:whatsapp:' + subject)
   };
   if (grant) headers['X-MCPicnic-Grant'] = grant;
-  if (directoryCapability) headers['X-MCPicnic-Directory-Capability'] = directoryCapability;
+  if (access.directoryCapability) headers['X-MCPicnic-Directory-Capability'] = access.directoryCapability;
+  if (access.matchIndexedPins) headers['X-MCPicnic-Message-Read'] = '1';
   if (body) headers['Content-Type'] = 'application/json';
   return fetcher(new URL(path, upstream), {
     method: body ? 'POST' : 'GET',
@@ -131,7 +132,7 @@ export function directoryAccess(appId, conversationId, permissions) {
   return { capability };
 }
 
-export async function execute(env, grant, row, name, args, fetcher, directoryCapability) {
+export async function execute(env, grant, row, name, args, fetcher, access) {
   const mutating = name === 'send_message';
   try {
     const { connection_id, ...body } = args;
@@ -143,7 +144,7 @@ export async function execute(env, grant, row, name, args, fetcher, directoryCap
       fetcher,
       grant.id,
       body,
-      directoryCapability
+      access
     );
     const value = JSON.parse(await readBody(response, 4 * 1024 * 1024, 'application/json'));
     if (!response.ok) {

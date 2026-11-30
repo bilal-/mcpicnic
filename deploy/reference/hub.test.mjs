@@ -57,7 +57,8 @@ async function setup(t) {
       name,
       connection,
       args,
-      directoryCapability: headers.get('X-MCPicnic-Directory-Capability')
+      directoryCapability: headers.get('X-MCPicnic-Directory-Capability'),
+      messageRead: headers.get('X-MCPicnic-Message-Read')
     });
     if (['whatsapp_list_status_activity', 'whatsapp_list_observed_pins'].includes(name)) {
       return Response.json({
@@ -701,4 +702,34 @@ test('Status observations, message-pin observations, chat settings and receipts 
   assert(matches(specimen, schema));
   assert.equal(matches({ ...specimen, items: [{ ...item, text: 'unexpected personal content' }] }, schema), false);
   assert.equal(matches({ ...specimen, items: Array.from({ length: 17 }, () => item) }, schema), false);
+});
+
+test('only fresh read permission on the same account enables matching observed pins to indexed messages', async (t) => {
+  const s = await setup(t),
+    client = await s.register();
+  const both = await s.grant(client, alice, [
+    s.pick('a1', 'whatsapp.pins_read', 'messaging.read'),
+    s.pick('a2', 'whatsapp.pins_read')
+  ]);
+  const op = 'whatsapp_list_observed_pins';
+  const invoke = (connection, name = op) =>
+    s.rpc(
+      both.access_token,
+      'tools/call',
+      { name, arguments: { connection_id: connection, conversation_id: 'opaque-chat' } },
+      { 'X-MCPicnic-Message-Read': '1' }
+    );
+  await invoke('a2');
+  await invoke('a1');
+  await invoke('a1', 'read_thread');
+  assert.deepEqual(
+    s.calls.map((call) => call.messageRead),
+    [null, '1', null]
+  );
+  await s.db
+    .prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?')
+    .bind(JSON.stringify(['whatsapp.pins_read']), 'a1')
+    .run();
+  await invoke('a1');
+  assert.equal(s.calls.at(-1).messageRead, null);
 });

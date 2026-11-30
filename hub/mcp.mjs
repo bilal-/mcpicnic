@@ -163,13 +163,17 @@ async function toolRequest(call, req, env, grant, fetcher) {
   const permissions = current ? JSON.parse(current.permissions) : [];
   if (!row.operations.get(params.name).required.every((id) => permissions.includes(id)))
     return rpcResult(call.id, failure('access_denied'));
-  const directory = directoryAccess(
-    row.app_id,
-    args.conversation_id,
-    permissions.filter((id) => row.permissions.includes(id))
-  );
+  const effective = permissions.filter((id) => row.permissions.includes(id));
+  const directory = directoryAccess(row.app_id, args.conversation_id, effective);
   if (directory.denied) return rpcResult(call.id, failure('access_denied'));
-  return rpcResult(call.id, await execute(env, grant, row, params.name, args, fetcher, directory.capability));
+  const access = {
+    directoryCapability: directory.capability,
+    matchIndexedPins:
+      row.app_id === 'whatsapp' &&
+      params.name === 'whatsapp_list_observed_pins' &&
+      effective.includes('messaging.read')
+  };
+  return rpcResult(call.id, await execute(env, grant, row, params.name, args, fetcher, access));
 }
 export async function mcp(req, env, fetcher) {
   if (req.headers.has('Origin') && req.headers.get('Origin') !== new URL(req.url).origin) return json({}, 403);
