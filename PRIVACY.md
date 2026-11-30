@@ -14,6 +14,10 @@ Pairing links a tool to MCPicnic. A separate grant controls which actions an ass
 
 The WhatsApp adapter keeps each account’s label and linked-device credentials so it can reconnect after a restart. You can unlink each account independently. If WhatsApp cannot confirm the unlink, remove the device under **Linked devices** on your phone. The pairing code is shown only to the signed-in owner and is drawn in the browser.
 
+The first time an authorized assistant lists WhatsApp chats, searches messages or reads a conversation, MCPicnic starts keeping a private text index for that linked account. It contains new direct and group texts, sender labels, chat identifiers and timestamps. It includes texts sent through MCPicnic after the index starts. Incoming messages marked as disappearing or view-once, and media, are excluded. Earlier WhatsApp history is not imported. The limit per linked account is 1,000 texts, up to 16 KiB each, for seven days. Unlinking deletes the local index. Revoking an assistant’s access stops its reads and sends. The linked account can continue indexing for use with other assistants.
+
+MCPicnic keeps a keyed fingerprint and a result for each send attempt for 48 hours so a retry can be recognized even after a restart. The deduplication record stores no message text. The hosted service keeps the index and device state on its encrypted volume. Self-hosted operators control storage encryption and backup retention.
+
 MCPicnic sends WhatsApp the name `MCPicnic` when registering a linked device. The device name contains no sign-in email or account label.
 
 WhatsApp receives linked-device traffic when you pair. The library we use also sends WhatsApp a time-derived session identifier after a successful pairing. That notice contains no message text or search history. The [adapter documentation](adapters/whatsapp/README.md) describes this provider behavior.

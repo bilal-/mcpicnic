@@ -32,9 +32,13 @@ type device interface {
 }
 
 type whatsappDevice struct {
-	store  *sqlstore.Container
-	client *whatsmeow.Client
-	paired atomic.Bool
+	store           *sqlstore.Container
+	client          *whatsmeow.Client
+	paired          atomic.Bool
+	archive         *archive
+	self            atomic.Pointer[deviceIdentity]
+	stopMaintenance context.CancelFunc
+	maintenanceDone chan struct{}
 }
 
 func openDevice(ctx context.Context, dir string) (device, error) {
@@ -53,14 +57,31 @@ func openDevice(ctx context.Context, dir string) (device, error) {
 	client.BackgroundEventCtx = ctx
 	client.ManualHistorySyncDownload = true
 	client.DisableManualHistorySyncReceipt = true
-	d := &whatsappDevice{store: container, client: client}
+	history, err := openArchive(ctx, dir)
+	if err != nil {
+		container.Close()
+		return nil, err
+	}
+	maintenanceCtx, stop := context.WithCancel(ctx)
+	d := &whatsappDevice{store: container, client: client, archive: history, stopMaintenance: stop, maintenanceDone: make(chan struct{})}
+	d.setIdentity(session.GetJID(), session.GetLID())
+	go func() { defer close(d.maintenanceDone); history.maintain(maintenanceCtx) }()
 	d.paired.Store(session.ID != nil)
 	client.AddEventHandler(func(event any) {
-		switch event.(type) {
+		switch e := event.(type) {
 		case *events.LoggedOut:
 			d.paired.Store(false)
 		case *events.PairSuccess:
+			d.setIdentity(e.ID, e.LID)
 			d.paired.Store(true)
+		case *events.Message:
+			d.indexEvent(ctx, e)
+		case *events.DeleteForMe:
+			d.removeIndexed(ctx, d.chatJID(e.ChatJID).String(), e.MessageID)
+		case *events.ClearChat:
+			d.clearIndexed(ctx, e.JID, e.Timestamp)
+		case *events.DeleteChat:
+			d.clearIndexed(ctx, e.JID, e.Timestamp)
 		}
 	})
 	return d, nil
@@ -118,4 +139,10 @@ func (d *whatsappDevice) Logout(ctx context.Context) error {
 	}
 	return d.client.Logout(ctx)
 }
-func (d *whatsappDevice) Close() { d.client.Disconnect(); d.store.Close() }
+func (d *whatsappDevice) Close() {
+	d.client.Disconnect()
+	d.stopMaintenance()
+	<-d.maintenanceDone
+	d.archive.db.Close()
+	d.store.Close()
+}

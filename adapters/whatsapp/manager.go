@@ -47,6 +47,7 @@ type record struct {
 	State   string `json:"state"`
 }
 type entry struct {
+	ops         sync.WaitGroup
 	record      record
 	pair        pairing
 	device      device
@@ -368,6 +369,7 @@ func (m *manager) unlink(owner, id string) error {
 		e.cleanupDone = make(chan struct{})
 		m.mu.Unlock()
 		defer close(e.cleanupDone)
+		e.ops.Wait()
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		// Serialize logout with initial reconnect. On timeout, stop the in-flight
@@ -411,7 +413,7 @@ func (m *manager) close() {
 			go func() { defer draining.Done(); <-e.cleanupDone }()
 		} else {
 			e.cancel()
-			go func() { defer draining.Done(); <-e.done; e.device.Close() }()
+			go func() { defer draining.Done(); e.ops.Wait(); <-e.done; e.device.Close() }()
 		}
 	}
 	m.mu.Unlock()

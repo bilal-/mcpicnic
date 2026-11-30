@@ -1,0 +1,173 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+)
+
+type opError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	status  int
+}
+
+func (e *opError) Error() string { return e.Code }
+
+var (
+	invalid      = &opError{"invalid_input", "Check the operation input.", 400}
+	missing      = &opError{"not_found", "The requested item is unavailable.", 404}
+	unavailable  = &opError{"temporarily_unavailable", "This inbox is temporarily unavailable.", 503}
+	needsPairing = &opError{"needs_pairing", "Link this inbox again.", 409}
+	conflicting  = &opError{"conflict", "This send key was used with different input.", 409}
+	uncertain    = &opError{"delivery_unknown", "The send may have reached WhatsApp. Reuse the same key to check its status.", 409}
+)
+
+type opInput struct {
+	Query, Conversation, Text, Key, Cursor string
+	Limit                                  int
+}
+type message struct {
+	ID           string `json:"message_id"`
+	Conversation string `json:"conversation_id"`
+	Sender       string `json:"sender"`
+	Timestamp    string `json:"timestamp"`
+	Text         string `json:"text"`
+}
+type thread struct {
+	ID    string `json:"conversation_id"`
+	Label string `json:"label"`
+}
+type messagePage struct {
+	Messages []message `json:"messages"`
+	Coverage string    `json:"history_coverage"`
+	Cursor   string    `json:"next_cursor,omitempty"`
+}
+type threadPage struct {
+	Threads  []thread `json:"threads"`
+	Coverage string   `json:"history_coverage"`
+	Cursor   string   `json:"next_cursor,omitempty"`
+}
+type sent struct {
+	Status string `json:"status"`
+	ID     string `json:"message_id"`
+}
+
+func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput, error) {
+	var in opInput
+	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if kind != "application/json" {
+		return in, invalid
+	}
+	fields := map[string]any{}
+	switch op {
+	case "list_threads":
+	case "search_messages":
+		fields["query"] = &in.Query
+	case "read_thread":
+		fields["conversation_id"] = &in.Conversation
+	case "send_message":
+		fields["conversation_id"] = &in.Conversation
+		fields["text"] = &in.Text
+		fields["idempotency_key"] = &in.Key
+	default:
+		return in, missing
+	}
+	if op != "send_message" {
+		in.Limit = 25
+		fields["limit"] = &in.Limit
+		fields["cursor"] = &in.Cursor
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768))
+	first, err := dec.Token()
+	if err != nil || first != json.Delim('{') {
+		return in, invalid
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return in, invalid
+		}
+		name, ok := key.(string)
+		dest, allowed := fields[name]
+		if !ok || !allowed {
+			return in, invalid
+		}
+		delete(fields, name)
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil || string(raw) == "null" || json.Unmarshal(raw, dest) != nil {
+			return in, invalid
+		}
+		if name == "cursor" && in.Cursor == "" {
+			return in, invalid
+		}
+	}
+	last, err := dec.Token()
+	if err != nil || last != json.Delim('}') || dec.Decode(&struct{}{}) != io.EOF {
+		return in, invalid
+	}
+	if op != "send_message" && (in.Limit < 1 || in.Limit > 100 || len(in.Cursor) > 512) {
+		return in, invalid
+	}
+	if op == "search_messages" && (strings.TrimSpace(in.Query) == "" || utf8.RuneCountInString(in.Query) > 1000) {
+		return in, invalid
+	}
+	if (op == "send_message" || op == "read_thread") && (in.Conversation == "" || len(in.Conversation) > 512) {
+		return in, invalid
+	}
+	if op == "send_message" && (strings.TrimSpace(in.Text) == "" || utf8.RuneCountInString(in.Text) > 4096 || strings.TrimSpace(in.Key) == "" || utf8.RuneCountInString(in.Key) > 128) {
+		return in, invalid
+	}
+	return in, nil
+}
+
+type operationDevice interface {
+	execute(context.Context, string, string, opInput) (any, error)
+}
+
+func (m *manager) execute(ctx context.Context, owner, id, grant, op string, in opInput) (any, error) {
+	m.mu.Lock()
+	for _, e := range m.entries {
+		if !m.closed && e.record.Owner == owner && e.record.ID == id && e.record.State == "paired" {
+			d, ok := e.device.(operationDevice)
+			if !ok {
+				m.mu.Unlock()
+				return nil, unavailable
+			}
+			e.ops.Add(1)
+			m.mu.Unlock()
+			defer e.ops.Done()
+			return d.execute(ctx, grant, op, in)
+		}
+	}
+	m.mu.Unlock()
+	return nil, missing
+}
+func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
+	grant := r.Header.Get("X-MCPicnic-Grant")
+	if strings.TrimSpace(grant) == "" || len(grant) > 256 || len(r.Header.Values("X-MCPicnic-Grant")) != 1 {
+		e := &opError{"access_denied", "A valid grant is required.", 403}
+		writeJSON(w, e.status, e)
+		return
+	}
+	op := r.PathValue("op")
+	in, err := parseOperation(op, r, w)
+	var result any
+	if err == nil {
+		result, err = m.execute(r.Context(), r.Header.Get("X-MCPicnic-Owner"), r.PathValue("id"), grant, op, in)
+	}
+	if err != nil {
+		var typed *opError
+		if !errors.As(err, &typed) {
+			typed = unavailable
+		}
+		writeJSON(w, typed.status, typed)
+		return
+	}
+	writeJSON(w, 200, result)
+}

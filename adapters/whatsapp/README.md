@@ -1,6 +1,6 @@
-# WhatsApp pairing adapter
+# WhatsApp adapter
 
-This internal service links multiple WhatsApp devices for an authenticated MCPicnic user. Each account has its own label, private SQLite device store and connection ID. It implements pairing and connection management. Message search, reading, sending and assistant authorization belong to later work.
+This internal service links multiple WhatsApp devices for an authenticated MCPicnic user. Each account has its own label, private SQLite device store and connection ID. The service pairs accounts and executes authorized text messaging operations. The gateway manages assistant authorization.
 
 Build with the Go version in `go.mod`, CGO enabled, and a C compiler:
 
@@ -9,7 +9,7 @@ go test -race ./...
 go build -trimpath -o mcpicnic-whatsapp .
 ```
 
-Run a single service process with an absolute `MCPICNIC_STATE_DIR` on an encrypted volume, accessible only to its service user (mode 0700). The SQLite files contain private linked-device credentials. Encryption at rest depends on the host volume and backup configuration. Set `MCPICNIC_ADAPTER_TOKEN` to a private high-entropy bearer token of at least 32 bytes. The default address is `127.0.0.1:8788`; `MCPICNIC_LISTEN_ADDR` must specify a loopback IP. The service does not log requests, QR codes, or provider events, expose message operations, or download history archives.
+Run a single service process with an absolute `MCPICNIC_STATE_DIR` on an encrypted volume, accessible only to its service user (mode 0700). The SQLite files contain private linked-device credentials. Encryption at rest depends on the host volume and backup configuration. Set `MCPICNIC_ADAPTER_TOKEN` to a private high-entropy bearer token of at least 32 bytes. The default address is `127.0.0.1:8788`; `MCPICNIC_LISTEN_ADDR` must specify a loopback IP. The service does not log requests, QR codes, or provider events, or download history archives.
 
 The authenticated gateway supplies `Authorization: Bearer <token>` and `X-MCPicnic-Owner` (stable identity derived on the server) on every setup request. It must strip any caller-supplied copies of those headers, authenticate the browser, and protect state-changing requests against cross-site submission. Keep the adapter behind a private gateway and disable request/response body capture at each hop. QR payloads are short-lived pairing credentials. Return them only to their authenticated owner, render them locally, and never send them to an assistant.
 
@@ -28,3 +28,20 @@ Every new connection registers with WhatsApp as `MCPicnic`. WhatsApp controls ho
 Linked connections resume after restart. Interrupted attempts expire locally; if the process stopped during a scan or unlink, check Linked devices on the phone for the interrupted device. Terminal unsuccessful attempts remain queryable for ten minutes while the process runs. The adapter returns 404 for unknown IDs and for another owner's IDs. A second simultaneous pairing for the same owner returns 409. A caller can list connections to reconcile the outcome of a lost response.
 
 WhatsApp receives the linked-device traffic needed to provide the service. At the pinned release, whatsmeow also sends WhatsApp a `unified_session` identifier after successful pairing. It carries an ID derived from a timestamp, with no message text or search history. Its public interval setting controls subsequent connection notices; it does not turn off the initial pairing notice. MCPicnic sends no analytics to a separate collector.
+
+## Messaging operations
+
+The private HTTP route is `POST /v1/connections/{connection_id}/operations/{operation}`. The gateway must verify the active grant for the operation and connection before every call, including retries. Forward the server-derived owner and stable grant ID as `X-MCPicnic-Owner` and `X-MCPicnic-Grant`, along with the adapter bearer token. Treat the adapter token as authority to act on all connections. Keep this listener private. JSON request bodies use the [tool schemas](../../contracts/tools.schema.json) with the connection ID in the URL. Success returns HTTP 200. Operation failures return `{"code":"…","message":"…"}`.
+
+| Operation | Granted capability | Behavior |
+| --- | --- | --- |
+| `list_threads` | `messaging.read` | Lists **Message yourself** first, followed by conversations in the index. Each result includes an opaque conversation ID and a label. |
+| `search_messages` | `messaging.read` | Searches for a literal substring in eligible text, newest first. |
+| `read_thread` | `messaging.read` | Returns eligible text in a known conversation, oldest first. |
+| `send_message` | `messaging.send` | Sends up to 4,096 Unicode characters to an opaque conversation ID learned from this account. |
+
+The three read operations default to 25 results and allow up to 100 per page. Pass the returned cursor with the same operation, grant, connection and search terms. All pages report partial history. A newly activated inbox can return the self thread while its message index is empty.
+
+The first authorized read operation activates a connection’s live index. It records subsequent direct and group text events and acknowledged text sent through this adapter. Incoming view-once, disappearing, spoiler and media events are excluded. WhatsApp history archives are never downloaded. Each connection retains its latest 1,000 indexed texts, up to 16 KiB per text, for up to seven days. Reads apply the cutoff immediately. The service purges expired rows at startup and every minute while running, and removes the local index on unlink. Stored data includes text, chat identifiers, sender labels and timestamps. Keep the state volume and any backups encrypted and set backup retention to match your policy.
+
+A send reserves its key on disk before dispatch. Reusing the key with the same grant, connection, text and destination returns the recorded acknowledgment or `delivery_unknown`. Different content returns `conflict`. Acknowledgment means WhatsApp accepted the send. A timeout, concurrent attempt or process interruption can leave delivery uncertain. Reuse the same key to check without redispatching. Avoid creating a fresh key unless the user intends a separate send. Send fingerprints and acknowledgments expire after 48 hours. The adapter rejects new sends if a connection reaches 8,192 retained keys. Queries, tool invocations and send bodies are never written to a log.

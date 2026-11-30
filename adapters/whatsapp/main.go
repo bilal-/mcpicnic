@@ -86,6 +86,7 @@ func handler(m *manager, token string) http.Handler {
 			writeJSON(w, 200, p)
 		})
 	}
+	mux.HandleFunc("POST /v1/connections/{id}/operations/{op}", m.handleOperation)
 	mux.HandleFunc("GET /v1/connections", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string][]connection{"connections": m.list(r.Header.Get("X-MCPicnic-Owner"))})
 	})
