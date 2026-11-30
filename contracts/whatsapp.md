@@ -30,3 +30,9 @@ Synthetic integration tests should cover direct and group conversations, overlap
 For phone acceptance, use a consenting test account and record only pass/fail and versions. Start with an ordinary self-chat text for search. Use a separate consenting recipient to verify delivery/read behavior, and observe one member in a controlled group before claiming group-wide behavior. Verify pins and Status against their corresponding WhatsApp screens, including expiry and deletion. Leave any surface without live evidence labeled accordingly.
 
 The pinned library’s [group directory](https://github.com/tulir/whatsmeow/blob/3fe87b230cba/group.go), [receipt parser](https://github.com/tulir/whatsmeow/blob/3fe87b230cba/receipt.go) and [peer history request](https://github.com/tulir/whatsmeow/blob/3fe87b230cba/send.go) are the primary implementation references. A peer history request needs a known message anchor and a response from the primary device.
+
+### Verifying history on an already-linked device
+
+The protocol also defines a [recent conversations request](https://github.com/tulir/whatsmeow/blob/3fe87b230cba/proto/waE2E/WAWebProtobufsE2E.proto#L940-L943) with a conversation count and a message count per conversation. It takes no known message ID. The schema alone does not establish that a phone will honor it, which chats it will return, or how much history it will supply.
+
+Before advertising historical search, verify the request on an explicitly opted-in test phone. Use distinctive ordinary text in a direct chat and a group before linking. On the already-linked account, search for both without sending a new message, then open each result and verify the chat and text. Record only pass/fail and versions. Check partial or missing responses and enforce the chosen retention policy before offering this to members. This check covers historical text only. Status, receipts and media each require independent verification.
