@@ -38,7 +38,7 @@ const descriptions = {
   ],
   get_message_receipt: [
     'Check a WhatsApp message receipt',
-    'Check available evidence for one known outbound message and its conversation. Calling this tool starts watching that message for future receipts; it cannot recover earlier receipts. For a group, a reported receipt can refer to just one recipient. Unknown means no available evidence and never proves a message was unread.'
+    'Check evidence for one known outgoing message observed during this grant’s watch. A lookup starts or renews a five-minute window; a lookup after expiry starts a fresh window. Direct read refers to the recipient; a group receipt refers to at least one recipient. Missing evidence never establishes that a message was unread.'
   ],
   whatsapp_list_status_activity: [
     'Observe WhatsApp Status activity',
