@@ -140,7 +140,7 @@ func (a *archive) put(ctx context.Context, jid, id, label, sender, text string, 
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO messages VALUES(?,?,?,?,?,?,?)", a.messageID(jid, id), a.threadID(jid), jid, bounded(label, 192), bounded(sender, 192), at.UnixMilli(), bounded(text, 16384))
+	_, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO messages(id,thread,jid,label,sender,ts,body) VALUES(?,?,?,?,?,?,?)", a.messageID(jid, id), a.threadID(jid), jid, bounded(label, 192), bounded(sender, 192), at.UnixMilli(), bounded(text, 16384))
 	if err != nil {
 		return err
 	}
@@ -334,7 +334,7 @@ func (a *archive) send(ctx context.Context, self, grant string, in opInput, read
 	if count >= dedupCount {
 		return nil, unavailable
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO sends VALUES(?,?,'',?)", key, fp, now.Unix()); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO sends(key,fingerprint,result,created) VALUES(?,?,'',?)", key, fp, now.Unix()); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
