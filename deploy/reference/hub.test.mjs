@@ -206,10 +206,10 @@ test('grant isolation, immediate revocation, exact account permissions, safe ups
     assert.equal(JSON.parse((await tool(token, name, args)).content[0].text).code, 'access_denied');
   }
   assert.equal(s.calls.length, 0);
-  assert.equal(
-    (await tool(a.access_token, 'list_threads', { connection_id: 'a1' })).structuredContent.threads[0].label,
-    'Message yourself'
-  );
+  const chats = await tool(a.access_token, 'list_threads', { connection_id: 'a1' });
+  assert.equal(chats.structuredContent.threads[0].label, 'Message yourself');
+  assert.match(chats.structuredContent.history_note, /Earlier WhatsApp history is never imported/);
+  assert.deepEqual(JSON.parse(chats.content[0].text), chats.structuredContent);
   assert.equal(
     (await tool(a.access_token, 'send_message', { ...send, connection_id: 'a2' })).structuredContent.status,
     'accepted'

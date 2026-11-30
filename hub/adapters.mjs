@@ -135,6 +135,10 @@ export async function execute(env, grant, row, name, args, fetcher) {
     }
     if (!matches(value, apps[row.app_id].operations[name].tool.outputSchema))
       return failure(mutating ? 'delivery_unknown' : 'temporarily_unavailable');
+    if (row.app_id === 'whatsapp' && value.history_coverage === 'partial') {
+      const note = 'MCPicnic indexes new eligible texts after the first chat list, search or thread read. Earlier WhatsApp history is never imported. An empty result describes only the index. Message yourself is always listed, even when it has no indexed texts.';
+      return success({ ...value, history_note: note });
+    }
     return success(value);
   } catch {
     return failure(mutating ? 'delivery_unknown' : 'temporarily_unavailable');

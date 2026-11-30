@@ -40,6 +40,7 @@
           "properties": { "conversation_id": { "$ref": "#/$defs/Id" }, "label": { "type": "string" } }
         } },
         "history_coverage": { "enum": ["complete", "partial", "unknown"] },
+        "history_note": { "type": "string", "minLength": 1 },
         "next_cursor": { "$ref": "#/$defs/Id" }
       }
     },
@@ -78,6 +79,7 @@
       "properties": {
         "messages": { "type": "array", "items": { "$ref": "#/$defs/Message" } },
         "history_coverage": { "enum": ["complete", "partial", "unknown"] },
+        "history_note": { "type": "string", "minLength": 1 },
         "next_cursor": { "$ref": "#/$defs/Id" }
       }
     },
