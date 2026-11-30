@@ -40,6 +40,7 @@ Visit the Worker origin, sign in with your operator key, name the account and sc
 
 - With no credential, `POST /mcp` returns 401 and a protected-resource metadata URL. Try the full connection using a real Claude connector.
 - Ask Claude which accounts it can access. To try sending, select your own “Message yourself” conversation explicitly. Only select read/send when you intend to grant the corresponding capability.
+- A lost refresh response may require reconnecting. Concurrent exchanges that see the same current token have one winner. Reusing a spent token later invalidates its authorization. Restart from Connect in Claude to issue a new grant.
 - Use **Revoke access** to end one assistant authorization. Use **Unlink** to remove the WhatsApp session and its local account data. If the provider cannot confirm the unlink, remove the linked device in WhatsApp.
 - The operator session expires after eight hours. Rotating the operator key prevents future sign-ins with the old key. To invalidate existing operator sessions too, delete the rows in `owner_sessions`. Assistant tokens have their own revocation lifecycle.
 - Treat D1 and the WhatsApp volume as private. For the current text history bounds, device behavior and deletion details, see the [adapter guide](../../adapters/whatsapp/README.md) and [privacy statement](../../PRIVACY.md).
