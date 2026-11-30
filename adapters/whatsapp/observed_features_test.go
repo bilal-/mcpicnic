@@ -41,7 +41,7 @@ func (f *featureFixture) page(t *testing.T, grant, op string, chat types.JID) ob
 	if op == observedPins {
 		target = f.d.archive.threadID(chat.String())
 	}
-	res, err := f.d.observed.page(featureScope{grant: grant, operation: op, chat: target}, f.now)
+	res, err := f.d.observed.page(featureScope{grant: grant, operation: op, chat: target}, f.now, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,11 +214,11 @@ func TestObserverBoundsLeaseAndDisconnect(t *testing.T) {
 	for i := range maxActiveObservers - 1 {
 		f.page(t, fmt.Sprint(i), statusActivity, chat)
 	}
-	if _, err := f.d.observed.page(featureScope{grant: "over-limit", operation: statusActivity}, f.now); err != unavailable {
+	if _, err := f.d.observed.page(featureScope{grant: "over-limit", operation: statusActivity}, f.now, false); err != unavailable {
 		t.Fatal("observer limit not enforced")
 	}
 	f.d.resetObserved()
-	if _, err := f.d.observed.page(featureScope{grant: "closed", operation: statusActivity}, f.now); err != unavailable {
+	if _, err := f.d.observed.page(featureScope{grant: "closed", operation: statusActivity}, f.now, false); err != unavailable {
 		t.Fatal("closed device reopened")
 	}
 }
@@ -273,18 +273,55 @@ func TestObservedPinsMatchOnlyVerifiedWatchAlias(t *testing.T) {
 	f.chat = types.NewJID("2999", types.HiddenUserServer)
 	pn := types.NewJID("18880001", types.DefaultUserServer)
 	key := featureScope{grant: "g", operation: observedPins, chat: f.d.archive.threadID(pn.String()), alternate: f.d.archive.threadID(f.chat.String())}
-	if _, err := f.d.observed.page(key, f.now); err != nil {
+	if _, err := f.d.observed.page(key, f.now, false); err != nil {
 		t.Fatal(err)
 	}
 	f.advance(time.Second)
 	f.emit(t, f.chat, "pin-other-address", pinPayload(f, "target", waE2E.PinInChatMessage_PIN_FOR_ALL, 60))
-	page, err := f.d.observed.page(key, f.now)
+	page, err := f.d.observed.page(key, f.now, false)
 	if err != nil || len(page.Items) != 1 {
 		t.Fatal("known alternate failed", err)
 	}
 	f.d.observeFeatureEvent(&events.DeleteForMe{ChatJID: pn, MessageID: "target"})
-	page, err = f.d.observed.page(key, f.now)
+	page, err = f.d.observed.page(key, f.now, false)
 	if err != nil || len(page.Items) != 0 {
 		t.Fatal("alternate survived removal", err)
+	}
+}
+
+func TestPinAndReadTogetherCanMatchAlreadyIndexedText(t *testing.T) {
+	f := newFeatureFixture(t)
+	a := testArchive(t)
+	a.now = f.now
+	f.d.archive = a
+	scope := featureScope{grant: "g", operation: observedPins, chat: a.threadID(f.chat.String())}
+	if _, err := f.d.observed.page(scope, f.now, false); err != nil {
+		t.Fatal(err)
+	}
+	if a.active.Load() {
+		t.Fatal("opening a pin watch activated the message index")
+	}
+	if _, err := a.read(t.Context(), "self", "g", "list_threads", opInput{Limit: 1}); err != nil {
+		t.Fatal(err)
+	}
+	f.advance(time.Second)
+	putTest(t, a, f.chat.String(), "target", "Synthetic eligible text", f.now())
+	f.advance(time.Second)
+	f.emit(t, f.chat, "pin", pinPayload(f, "target", waE2E.PinInChatMessage_PIN_FOR_ALL, 60))
+	msgs := pageTest(t, a, "g", "read_thread", opInput{Conversation: scope.chat, Limit: 5})
+	if len(msgs.Messages) != 1 {
+		t.Fatal("test message missing")
+	}
+	id := msgs.Messages[0].ID
+	onlyPin, err := f.d.observed.page(scope, f.now, false)
+	if err != nil || len(onlyPin.Items) != 1 || onlyPin.Items[0].ID == id {
+		t.Fatal("pin-only access exposed normalized message identity", err)
+	}
+	withRead, err := f.d.observed.page(scope, f.now, true)
+	if err != nil || len(withRead.Items) != 1 || withRead.Items[0].ID != id {
+		t.Fatal("authorized reader could not match the known pin", err)
+	}
+	if other := testArchive(t).messageID(f.chat.String(), "target"); other == id {
+		t.Fatal("cross-connection correlation")
 	}
 }

@@ -54,6 +54,7 @@ type observation struct {
 	// Both handles are internal keyed fingerprints. A revoke can name either the
 	// target message or the message carrying the pin instruction.
 	target, action string
+	indexedID      string
 }
 
 type featureWatch struct {
@@ -121,7 +122,7 @@ func (o *observedFeatures) reset(closeDevice bool) {
 		o.closed = true
 	}
 }
-func (o *observedFeatures) page(s featureScope, clock func() time.Time) (observedPage, error) {
+func (o *observedFeatures) page(s featureScope, clock func() time.Time, shareReadIDs bool) (observedPage, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	now := clock().UTC()
@@ -143,7 +144,11 @@ func (o *observedFeatures) page(s featureScope, clock func() time.Time) (observe
 	w.expires = now.Add(observerLease)
 	result := observedPage{"partial", w.started, w.expires, make([]observedItem, 0, len(w.items))}
 	for _, item := range w.items {
-		result.Items = append(result.Items, item.item)
+		visible := item.item
+		if s.operation == observedPins && shareReadIDs {
+			visible.ID = item.indexedID
+		}
+		result.Items = append(result.Items, visible)
 	}
 	slices.SortFunc(result.Items, func(a, b observedItem) int {
 		return cmp.Or(b.ObservedAt.Compare(a.ObservedAt), cmp.Compare(a.ID, b.ID))
@@ -234,7 +239,7 @@ func (d *whatsappDevice) executeObserved(ctx context.Context, grant, op string, 
 			}
 		}
 	}
-	return d.observed.page(scope, d.archive.now)
+	return d.observed.page(scope, d.archive.now, in.shareReadIDs)
 }
 
 func (d *whatsappDevice) currentChatSettings(ctx context.Context, jid types.JID) (settingResult, error) {
@@ -272,6 +277,7 @@ func (d *whatsappDevice) knownAlternate(ctx context.Context, jid types.JID) (typ
 
 type featureChange struct {
 	operation, chat, target, action string
+	indexedID                       string
 	eventTime, expires              time.Time
 	remove                          bool
 }
@@ -314,7 +320,7 @@ func (d *whatsappDevice) applyFeature(c featureChange) {
 		if len(w.items) >= maxObservedItems {
 			w.items = slices.Delete(w.items, 0, 1)
 		}
-		w.items = append(w.items, observation{item, c.target, c.action})
+		w.items = append(w.items, observation{item: item, target: c.target, action: c.action, indexedID: c.indexedID})
 	}
 	o.scheduleLocked(d.archive.now)
 }
@@ -398,7 +404,7 @@ func (d *whatsappDevice) observeFeatureMessage(e *events.Message) {
 	}
 	// An upper bound for the observation, never extending the provider duration.
 	lifetime := min(time.Duration(lifespan)*time.Second, 24*time.Hour)
-	d.applyFeature(featureChange{operation: observedPins, chat: d.archive.threadID(chat.String()), target: d.featureID(pin.GetKey().GetID()), action: d.featureID(e.Info.ID), eventTime: origin, expires: origin.Add(lifetime)})
+	d.applyFeature(featureChange{operation: observedPins, chat: d.archive.threadID(chat.String()), target: d.featureID(pin.GetKey().GetID()), indexedID: d.archive.messageID(chat.String(), pin.GetKey().GetID()), action: d.featureID(e.Info.ID), eventTime: origin, expires: origin.Add(lifetime)})
 }
 
 func (d *whatsappDevice) observeFeatureEvent(event any) {
