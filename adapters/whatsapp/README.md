@@ -16,12 +16,14 @@ The authenticated gateway supplies `Authorization: Bearer <token>` and `X-MCPicn
 | Method and path | Result |
 | --- | --- |
 | GET /healthz | 204 (bearer only) |
-| POST /v1/pairings | Send JSON `{"label":"Personal"}`. Returns 201 and the first QR or terminal pairing status. One pending attempt per owner. |
+| POST /v1/pairings | Send JSON `{"label":"Personal"}`, optionally including `account_email` from the verified sign-in session. Returns 201 and the first QR or terminal pairing status. One pending attempt per owner. |
 | GET /v1/pairings/current | Pending pairing status for the owner after a browser reload, or 204 if none is active. |
 | GET /v1/pairings/{attempt_id} | Current [pairing status](../../contracts/pairing.schema.json), including fresh challenges as they rotate. |
 | DELETE /v1/pairings/{attempt_id} | Ends a pending attempt and returns its terminal status. |
 | GET /v1/connections | `{"connections":[{"connection_id":"…","label":"Personal","status":"ready"}]}`. Device status may also be `offline` or `needs_pairing`. |
 | DELETE /v1/connections/{connection_id} | Stops the connection, removes local device state and returns 204. If WhatsApp cannot confirm remote unlink, returns 502 with `remote_unlink_unconfirmed`: remove the device in WhatsApp → Linked devices on the phone. |
+
+For new pairings the adapter sends WhatsApp the linked-device name `MCPicnic`. If your gateway includes `account_email`, WhatsApp receives `MCPicnic (you@example.org)` and may show it on the phone under **Linked devices**. Only supply an email verified by your identity provider. Omit it if you prefer to keep it private. The adapter does not store the email in its connection record. WhatsApp controls how the phone displays the name. Existing linked devices retain their original registration.
 
 Linked connections resume after restart. Interrupted attempts expire locally; if the process stopped during a scan or unlink, check Linked devices on the phone for the interrupted device. Terminal unsuccessful attempts remain queryable for ten minutes while the process runs. The adapter returns 404 for unknown IDs and for another owner's IDs. A second simultaneous pairing for the same owner returns 409. A caller can list connections to reconcile the outcome of a lost response.
 

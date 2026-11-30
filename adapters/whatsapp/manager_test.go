@@ -13,14 +13,16 @@ import (
 )
 
 type fakeDevice struct {
-	scan      chan struct{}
-	resume    atomic.Bool
-	closed    atomic.Bool
-	loggedOut atomic.Bool
-	remoteErr error
+	deviceName string
+	scan       chan struct{}
+	resume     atomic.Bool
+	closed     atomic.Bool
+	loggedOut  atomic.Bool
+	remoteErr  error
 }
 
-func (f *fakeDevice) Pair(ctx context.Context, emit func(string, time.Duration)) error {
+func (f *fakeDevice) Pair(ctx context.Context, name string, emit func(string, time.Duration)) error {
+	f.deviceName = name
 	emit("test-only-challenge", time.Minute)
 	select {
 	case <-f.scan:
@@ -56,7 +58,7 @@ func startFixture(t *testing.T, dir string) *fixture {
 func stateDir(t *testing.T) string { t.Helper(); return filepath.Join(t.TempDir(), "state") }
 func scan(t *testing.T, f *fixture, owner, label string) pairing {
 	t.Helper()
-	p, err := f.begin(context.Background(), owner, label)
+	p, err := f.begin(context.Background(), owner, label, "MCPicnic")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +120,7 @@ func TestAccountIsolationAndRestart(t *testing.T) {
 func TestCancelAndRemoteLogoutFailure(t *testing.T) {
 	dir := stateDir(t)
 	f := startFixture(t, dir)
-	p, err := f.begin(context.Background(), "owner", "One")
+	p, err := f.begin(context.Background(), "owner", "One", "MCPicnic")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +135,7 @@ func TestCancelAndRemoteLogoutFailure(t *testing.T) {
 	if err != nil || other != nil {
 		t.Fatal("pending attempt crossed owners")
 	}
-	if _, err = f.begin(context.Background(), "owner", "Two"); !errors.Is(err, errBusy) {
+	if _, err = f.begin(context.Background(), "owner", "Two", "MCPicnic"); !errors.Is(err, errBusy) {
 		t.Fatal(err)
 	}
 	if _, err = f.status("other", p.ID, true); !errors.Is(err, errMissing) {
@@ -185,7 +187,7 @@ type lateDevice struct {
 	cancelSeen chan struct{}
 }
 
-func (d *lateDevice) Pair(ctx context.Context, emit func(string, time.Duration)) error {
+func (d *lateDevice) Pair(ctx context.Context, _ string, emit func(string, time.Duration)) error {
 	emit("synthetic-qr", time.Minute)
 	<-ctx.Done()
 	close(d.cancelSeen)
@@ -201,7 +203,7 @@ func TestLateScanCannotUndoCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := m.begin(context.Background(), "owner", "Inbox")
+	p, err := m.begin(context.Background(), "owner", "Inbox", "MCPicnic")
 	if err != nil {
 		t.Fatal(err)
 	}
