@@ -28,7 +28,7 @@ The [single-owner deployment guide](deploy/reference/README.md) runs the open-so
 
 An app adapter manages a real account and implements operations with explicit capabilities. An assistant integration declares the operations it can expose and how to authorize its client. The hub maps each assistant authorization to specific app connections. New permissions start ungranted. If an official integration supersedes a plugin, users authorize the replacement before retiring their old connection.
 
-Start with the [app and assistant examples](contracts/examples/), [manifest schema](contracts/manifest.schema.json) and [tool schemas](contracts/tools.schema.json). Run the contract checks and the adapter tests from the repository root.
+Follow the [contributor guide](CONTRIBUTING.md) for registration, routing and acceptance tests. Start with the [app and assistant examples](contracts/examples/), [manifest schema](contracts/manifest.schema.json) and [tool schemas](contracts/tools.schema.json). Run the contract checks and the adapter tests from the repository root.
 
 ```sh
 uv run contracts/check.py
