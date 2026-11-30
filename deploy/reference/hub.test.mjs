@@ -238,6 +238,7 @@ test('grant isolation, immediate revocation, exact account permissions, safe ups
   const chats = await tool(a.access_token, 'list_threads', { connection_id: 'a1' });
   assert.equal(chats.structuredContent.threads[0].label, 'Message yourself');
   assert.match(chats.structuredContent.history_note, /Earlier WhatsApp history is never imported/);
+  assert.match(chats.structuredContent.history_note, /missing from this authorization: List joined groups, List communities, List WhatsApp contacts/);
   assert.deepEqual(JSON.parse(chats.content[0].text), chats.structuredContent);
   assert.equal(
     (await tool(a.access_token, 'send_message', { ...send, connection_id: 'a2' })).structuredContent.status,
@@ -636,6 +637,20 @@ test('coverage describes connector limits and per-account access without reading
   assert.deepEqual(byId(read, 'receipts').operations, ['get_message_receipt']);
   assert.equal((await call({ include_coverage: 'true' })).isError, true);
   assert.equal(s.calls.length, 0);
+  const mixed = await s.grant(client, alice, [
+    s.pick('a1', 'messaging.read', 'whatsapp.groups_read'),
+    s.pick('a2', 'messaging.read', 'whatsapp.contacts_read')
+  ]);
+  for (const [id, authorized, missing] of [
+    ['a1', 'whatsapp_list_groups', 'List communities, List WhatsApp contacts'],
+    ['a2', 'whatsapp_list_contacts', 'List joined groups, List communities']
+  ]) {
+    const result = (await (await s.rpc(mixed.access_token, 'tools/call', {
+      name: 'list_threads', arguments: { connection_id: id }
+    })).json()).result;
+    assert.ok(result.structuredContent.history_note.includes('authorized tools on this account: ' + authorized + '.'));
+    assert.ok(result.structuredContent.history_note.includes('missing from this authorization: ' + missing + '.'));
+  }
 });
 
 test('coverage registration rejects duplicate IDs, invalid support states and unknown operation references', () => {

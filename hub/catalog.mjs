@@ -14,7 +14,7 @@ const descriptions = {
   ],
   list_threads: [
     'List WhatsApp conversations',
-    'Find available chats and their opaque IDs in the selected WhatsApp account. Message yourself is always listed. Other conversations appear after MCPicnic receives an eligible new text. Older history is never imported. Confirm ambiguous recipients before sending.'
+    'Find available chats and their opaque IDs in the selected WhatsApp account. Message yourself is always listed. Other conversations appear after MCPicnic receives an eligible new text. For questions about groups, communities or contacts, use the separately authorized directory tools named in the response. Older history is never imported. Confirm ambiguous recipients before sending.'
   ],
   search_messages: [
     'Search WhatsApp messages',

@@ -132,6 +132,25 @@ export function directoryAccess(appId, conversationId, permissions) {
   return { capability };
 }
 
+function whatsappDirectoryNote(row) {
+  const available = [];
+  const missing = [];
+  const app = apps.whatsapp;
+  for (const name of ['whatsapp_list_groups', 'whatsapp_list_communities', 'whatsapp_list_contacts']) {
+    if (row.operations.has(name)) {
+      available.push(name);
+    } else {
+      const permission = app.operations[name].required[0];
+      missing.push(app.capabilities.find((capability) => capability.id === permission).label);
+    }
+  }
+  return [
+    'Groups, communities and contacts have separate directories. This chat list does not establish which entries those directories contain.',
+    available.length && 'For relevant requests, use the authorized tools on this account: ' + available.join(', ') + '.',
+    missing.length && 'Directory permissions missing from this authorization: ' + missing.join(', ') + '. To add any of these, review assistant access and reconnect with the desired permissions. The phone pairing can stay in place.'
+  ].filter(Boolean).join(' ');
+}
+
 export async function execute(env, grant, row, name, args, fetcher, access) {
   const mutating = name === 'send_message';
   try {
@@ -160,7 +179,8 @@ export async function execute(env, grant, row, name, args, fetcher, access) {
     if (row.app_id === 'whatsapp' && value.history_coverage === 'partial') {
       const note =
         'MCPicnic indexes new eligible texts after the first chat list, search or thread read. Earlier WhatsApp history is never imported. An empty result describes only the index. Message yourself is always listed, even when it has no indexed texts.';
-      return success({ ...value, history_note: note });
+      const historyNote = name === 'list_threads' && !args.cursor ? note + ' ' + whatsappDirectoryNote(row) : note;
+      return success({ ...value, history_note: historyNote });
     }
     return success(value);
   } catch {
