@@ -8,8 +8,10 @@ import (
 	"time"
 
 	waBinary "go.mau.fi/whatsmeow/binary"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 )
 
 type fixtureDirectory struct {
@@ -181,5 +183,46 @@ func TestDiscoveredTargetIsolationAndReceiptAlias(t *testing.T) {
 	}
 	if _, err = d.archive.send(ctx, "self", "grant", retry, true, dispatch); err != nil || calls != 1 {
 		t.Fatal("redispatched when handle rotated")
+	}
+}
+
+func TestJoinedGroupReadAndSearchAfterFirstRead(t *testing.T) {
+	d, _ := directoryFixture(t)
+	ctx := t.Context()
+	const grant = "group-reader"
+	groups := dirPage(t, d, "whatsapp_list_groups", grant, opInput{Limit: 1})
+	if len(groups.Items) != 1 || groups.Items[0].Label != "First group" {
+		t.Fatal("missing fixture group")
+	}
+	chat := opInput{Conversation: groups.Items[0].ID, directoryCap: "whatsapp.groups_read", Limit: 10}
+	read := func(op string, in opInput) messagePage {
+		t.Helper()
+		result, err := d.execute(ctx, grant, op, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.(messagePage)
+	}
+	event := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{Chat: types.NewJID("333", types.GroupServer), IsGroup: true},
+			ID:            "before", Timestamp: time.Now(),
+		},
+		Message: &waE2E.Message{Conversation: proto.String("Before activation: picnic")},
+	}
+	d.indexEvent(ctx, event)
+	if first := read("read_thread", chat); len(first.Messages) != 0 || first.Coverage != "partial" {
+		t.Fatal("group directory lookup should not import earlier messages")
+	}
+	event.Info.ID = "after"
+	event.Message.Conversation = proto.String("Bring a picnic blanket")
+	d.indexEvent(ctx, event)
+	thread := read("read_thread", chat)
+	search := read("search_messages", opInput{Query: "PICNIC", Limit: 10})
+	if len(thread.Messages) != 1 || len(search.Messages) != 1 || search.Coverage != "partial" {
+		t.Fatal("expected one newly indexed text in group and search")
+	}
+	if search.Messages[0] != thread.Messages[0] || search.Messages[0].Text != "Bring a picnic blanket" {
+		t.Fatal("search did not return the same group message")
 	}
 }
