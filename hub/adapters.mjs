@@ -14,10 +14,11 @@ async function whatsappRequest(env, subject, path, fetcher, grant, body, access 
   if (grant) headers['X-MCPicnic-Grant'] = grant;
   if (access.directoryCapability) headers['X-MCPicnic-Directory-Capability'] = access.directoryCapability;
   const operation = path.split('/').at(-1);
-  if (operation === 'whatsapp_read_history' && !body?.cursor) headers['X-MCPicnic-History-Wait'] = '1';
+  if (!body?.cursor && (operation === 'whatsapp_read_history' || operation === 'whatsapp_request_history_items' ||
+    (operation === 'whatsapp_history_details' && body?.conversation_id))) headers['X-MCPicnic-History-Wait'] = '1';
   if (['whatsapp_read_history','whatsapp_search_history','whatsapp_list_history_chats'].includes(operation))
     headers['X-MCPicnic-History-Status'] = '1';
-  if (access.messageRead && ['whatsapp_list_observed_pins', 'whatsapp_read_history', 'whatsapp_request_older_history'].includes(operation))
+  if (access.messageRead && ['whatsapp_list_observed_pins', 'whatsapp_read_history', 'whatsapp_request_older_history', 'whatsapp_history_details'].includes(operation))
     headers['X-MCPicnic-Message-Read'] = '1';
   if (body) headers['Content-Type'] = 'application/json';
   return fetcher(new URL(path, upstream), {
@@ -66,6 +67,7 @@ export async function connections(env, subject, fetcher, appIds = Object.keys(pr
 const errorMessages = {
   invalid_input: 'Check the account and tool arguments.',
   access_denied: 'Access to this action is unavailable.',
+  provider_forbidden: 'WhatsApp refused this operation for the linked account or target. MCPicnic allowed the tool call. The refusal alone does not identify the cause.',
   not_found: 'The requested item is unavailable.',
   unsupported: 'This action is unavailable.',
   needs_pairing: 'Pair this account again in MCPicnic.',

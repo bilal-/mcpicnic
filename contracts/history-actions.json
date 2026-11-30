@@ -297,7 +297,7 @@
   },
   "whatsapp_history_details": {
     "title": "Inspect WhatsApp history details",
-    "description": "Retrieve a phone snapshot of chat pin, archive, unread and mute settings. Provide a conversation ID to see starred messages, timed pins, reactions and recipient-level evidence for outgoing messages, optionally filtering by message ID. Missing fields are unknown. An empty receipt list cannot establish that everyone read or nobody read a message. Participant labels may include phone numbers.",
+    "description": "Inspect available archive, mute, pin or unread settings, stars, timed pins, reactions and recipient-level evidence. Provide a conversation ID for chat-specific details; when an eligible starting message and the necessary read access are available, MCPicnic can request that chat directly. Missing fields are unknown. An empty receipt list does not establish who read a message. Participant labels may include phone numbers. For a received snapshot and a specific target, target_observed indicates whether that chat or message appeared in the available metadata.",
     "capabilities": {
       "whatsapp.history_read": "Retrieve WhatsApp history",
       "whatsapp.history_details_read": "Read chat settings, reactions and recipient identities"
@@ -468,6 +468,9 @@
         },
         "next_cursor": {
           "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_observed": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -481,7 +484,7 @@
   },
   "whatsapp_request_history_items": {
     "title": "Retrieve earlier rich WhatsApp messages",
-    "description": "Ask the phone for earlier attachments, polls, and other ordinary rich messages for one known chat. This starts a temporary watch for this chat. Poll this request while pending, then call whatsapp_list_message_items with the same chat to inspect items. The provider may return only recent chats. Downloading attachment bytes is a separate permission. Optionally supply a known message ID from the same chat to retrieve items preceding that message.",
+    "description": "Request earlier attachments, polls and other supported rich messages for one chat. When an eligible message is already known, MCPicnic requests the preceding page for that chat. You can supply a known message ID to choose the starting point. Without an anchor it may need an account-wide snapshot. Check the request state, then call whatsapp_list_message_items on the same chat. Downloading files needs separate permission.",
     "capabilities": {
       "whatsapp.history_read": "Retrieve WhatsApp history",
       "whatsapp.message_items_read": "Read recent rich messages"

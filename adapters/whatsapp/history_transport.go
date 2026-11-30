@@ -102,7 +102,8 @@ func (d *whatsappDevice) sendHistorySnapshot(ctx context.Context, grant, purpose
 	// The caller can report a timeout before the phone has finished preparing a
 	// snapshot. Keep the exact IDs of bounded text-history retries eligible until
 	// this grant's cache expires. A new chat anchor supersedes the previous page.
-	keepReplies := purpose == "history-recent" || strings.HasPrefix(purpose, "history-older:")
+	keepReplies := purpose == "history-recent" || strings.HasPrefix(purpose, "history-older:") ||
+		purpose == "history-details" || strings.HasPrefix(purpose, "history-details:") || strings.HasPrefix(purpose, "history-rich:")
 	wait := historyResponseWindow
 	anchor := msg.GetProtocolMessage().GetPeerDataOperationRequestMessage().GetHistorySyncOnDemandRequest().GetOldestMsgID()
 	if keepReplies {
@@ -112,6 +113,10 @@ func (d *whatsappDevice) sendHistorySnapshot(ctx context.Context, grant, purpose
 			return unavailable
 		}
 		wait = session.expires.Sub(d.archive.now())
+	} else if purpose == feedStatuses || purpose == feedCalls {
+		// The feed may report a timeout while the phone is preparing a late
+		// reply. The callback additionally checks the exact feed session.
+		wait = feedTTL
 	}
 	for previousID, f := range h.flights {
 		if f.grant == grant && f.purpose == purpose && (!keepReplies || f.anchor != anchor) {

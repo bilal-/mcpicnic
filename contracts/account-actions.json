@@ -87,7 +87,7 @@
   },
   "whatsapp_list_community_members": {
     "title": "List WhatsApp community members",
-    "description": "Use a community ID to list identities across the linked groups that WhatsApp returns. This aggregate roster has no per-group roles or specific subgroup membership.",
+    "description": "Use a community ID from whatsapp_list_communities to list identities across its linked groups when WhatsApp permits it. The aggregate roster does not identify subgroup membership or roles.",
     "capabilities": {
       "whatsapp.community_members_read": "Read membership across a community’s groups"
     },
@@ -326,7 +326,7 @@
   },
   "whatsapp_get_group_invite": {
     "title": "Get a WhatsApp group invite link",
-    "description": "Retrieve the current invite link for the selected group when WhatsApp permits it. Anyone who gets the link may be able to join.",
+    "description": "Use a group ID from whatsapp_list_groups to retrieve its current invite link when WhatsApp permits it. This read does not reset the link. Anyone who receives it may be able to join.",
     "capabilities": {
       "whatsapp.group_invites_read": "Read group invite links"
     },
@@ -412,7 +412,7 @@
   },
   "whatsapp_list_join_requests": {
     "title": "List WhatsApp group join requests",
-    "description": "List pending membership requests and their applicant handles where the account has permission.",
+    "description": "Use a group ID from whatsapp_list_groups to list pending membership requests and applicant handles when WhatsApp permits it.",
     "capabilities": {
       "whatsapp.join_requests_read": "Read pending group join requests"
     },

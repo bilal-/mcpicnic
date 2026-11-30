@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/proto/waWeb"
@@ -13,6 +14,7 @@ import (
 )
 
 type historyChatDetail struct {
+	source       historyDetailScope
 	ID           string  `json:"conversation_id"`
 	Label        string  `json:"label"`
 	Archived     *bool   `json:"archived,omitempty"`
@@ -37,6 +39,7 @@ type historyReaction struct {
 	Text string `json:"emoji"`
 }
 type historyMessageDetail struct {
+	source      historyDetailScope
 	ID          string            `json:"message_id"`
 	Chat        string            `json:"conversation_id"`
 	Starred     *bool             `json:"starred,omitempty"`
@@ -44,25 +47,46 @@ type historyMessageDetail struct {
 	Receipts    []historyReceipt  `json:"observed_receipts,omitempty"`
 	Reactions   []historyReaction `json:"observed_reactions,omitempty"`
 }
+type historyDetailRequest struct {
+	state    string
+	until    time.Time
+	observed string
+}
+
+type historyDetailScope struct {
+	chat, message string
+}
+
 type historyMetadata struct {
-	state        string
-	until        time.Time
-	observed     string
+	requests     map[historyDetailScope]*historyDetailRequest
 	chats        map[string]historyChatDetail
 	messages     map[string]historyMessageDetail
 	participants int
 }
 type historyDetailsPage struct {
 	historyState
-	ObservedAt string                 `json:"observed_at,omitempty"`
-	Chats      []historyChatDetail    `json:"chats"`
-	Messages   []historyMessageDetail `json:"messages"`
-	Cursor     string                 `json:"next_cursor,omitempty"`
+	ObservedAt     string                 `json:"observed_at,omitempty"`
+	TargetObserved *bool                  `json:"target_observed,omitempty"`
+	Chats          []historyChatDetail    `json:"chats"`
+	Messages       []historyMessageDetail `json:"messages"`
+	Cursor         string                 `json:"next_cursor,omitempty"`
 }
 
 func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string, in opInput) (any, error) {
 	if in.MessageID != "" && in.Conversation == "" || in.Limit < 1 || in.Limit > 100 {
 		return nil, invalid
+	}
+	var indexed []types.MessageInfo
+	if in.Conversation != "" && in.shareReadIDs && in.Cursor == "" {
+		var err error
+		limit := 1
+		if in.MessageID != "" {
+			limit = historyCount
+		}
+		indexed, err = d.archive.indexedHistoryReferences(ctx, in.Conversation, in.directoryAltID, limit)
+		if err != nil {
+			return nil, unavailable
+		}
 	}
 	h := &d.historical
 	now := d.archive.now()
@@ -72,37 +96,88 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 		h.mu.Unlock()
 		return nil, err
 	}
-	first := s.details == nil
-	if first {
-		s.details = &historyMetadata{state: "pending", until: now.Add(historyResponseWindow), chats: make(map[string]historyChatDetail), messages: make(map[string]historyMessageDetail)}
+	original := in.Conversation
+	in.Conversation = s.resolveChat(original, in.directoryAltID)
+	if in.Conversation != "" && (s.blockedChats[original] || s.blockedChats[in.Conversation] || s.blockedChats[in.directoryAltID]) {
+		h.mu.Unlock()
+		return nil, missing
+	}
+	if s.details == nil {
+		s.details = &historyMetadata{requests: make(map[historyDetailScope]*historyDetailRequest), chats: make(map[string]historyChatDetail), messages: make(map[string]historyMessageDetail)}
 	}
 	meta := s.details
-	if meta.state == "pending" && !now.Before(meta.until) {
-		meta.state = "timed_out"
+	account := historyDetailScope{}
+	key := historyDetailScope{in.Conversation, in.MessageID}
+	// A phone can identify a PN/LID counterpart after the initial request.
+	// Reuse the same bounded request even if its chat ID was canonicalized.
+	for prior := range meta.requests {
+		if prior.message == key.message && s.resolveChat(prior.chat, "") == key.chat {
+			key = prior
+			break
+		}
+	}
+	anchor, nativeTarget := d.detailAnchor(s, in, indexed)
+	messageID := d.detailMessageID(s, in.Conversation, in.MessageID, nativeTarget)
+	if in.MessageID != "" && s.detailMessageBlocked(in.MessageID, messageID, nativeTarget) {
+		h.mu.Unlock()
+		return nil, missing
+	}
+	if meta.requests[key] == nil {
+		if anchor == nil {
+			// Without a later reference a request before the target cannot
+			// fetch the target. Reuse one account snapshot in that case.
+			key = account
+		}
+		if source, ok := meta.observationSource(in.Conversation, messageID); ok {
+			// Reuse the snapshot that supplied this precise target.
+			key = source
+		}
+	}
+	req := meta.requests[key]
+	first := req == nil
+	if first {
+		if key != account && len(meta.requests) >= 16 {
+			h.mu.Unlock()
+			return nil, unavailable
+		}
+		req = &historyDetailRequest{state: "pending", until: now.Add(historyResponseWindow)}
+		meta.requests[key] = req
+	}
+	if req.state == "pending" && !now.Before(req.until) {
+		req.state = "timed_out"
 	}
 	h.mu.Unlock()
 	if first {
+		packet := recentHistoryRequest()
+		typ := waE2E.HistorySyncType_RECENT_CONVERSATIONS_ON_DEMAND
+		purpose := "history-details"
+		if key != account {
+			packet = (&whatsmeow.Client{}).BuildHistorySyncRequest(anchor, 50)
+			typ = waE2E.HistorySyncType_ON_DEMAND
+			purpose += ":" + d.archive.mac("history-detail-request", key.chat, key.message)
+		}
 		onFailure := func() {
 			h.mu.Lock()
 			defer h.mu.Unlock()
-			if h.sessions[grant] == s && s.details == meta && meta.state == "pending" {
-				meta.state = "failed"
-				if s.seq == 0 && s.state == "pending" {
-					s.state = "failed"
-				}
+			if h.sessions[grant] == s && !s.expired && req.state != "received" {
+				req.state = "failed"
+				s.wakeReaders()
 			}
 		}
-		err = d.requestHistorySnapshot(ctx, grant, "history-details", recentHistoryRequest(), waE2E.HistorySyncType_RECENT_CONVERSATIONS_ON_DEMAND, func(snapshot *waHistorySync.HistorySync) {
+		err = d.requestHistorySnapshot(ctx, grant, purpose, packet, typ, func(snapshot *waHistorySync.HistorySync) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			if h.sessions[grant] != s || !d.archive.now().Before(s.expires) {
 				return
 			}
-			d.mergeHistory(s, snapshot, "")
-			d.mergeHistoryDetails(s, grant, snapshot)
-			meta.state = "received"
-			meta.observed = d.archive.now().UTC().Format(time.RFC3339Nano)
-			if s.seq == 0 {
+			d.mergeHistory(s, snapshot, key.chat)
+			if s.expired {
+				return
+			}
+			d.mergeHistoryDetails(s, grant, snapshot, key)
+			req.state = "received"
+			req.observed = d.archive.now().UTC().Format(time.RFC3339Nano)
+			if key == account && s.seq == 0 {
 				s.state = "received"
 			}
 		}, onFailure)
@@ -112,16 +187,41 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.sessions[grant] != s {
+	deadline := time.Now().Add(in.historyWait)
+	for in.historyWait > 0 && key != account && in.Cursor == "" && req.state == "pending" && h.sessions[grant] == s && !s.expired && !s.blockedChats[key.chat] && !s.detailMessageBlocked(in.MessageID, messageID, nativeTarget) && ctx.Err() == nil {
+		remaining := min(time.Until(deadline), req.until.Sub(d.archive.now()), s.expires.Sub(d.archive.now()))
+		if remaining <= 0 {
+			break
+		}
+		d.waitHistoryChangeLocked(ctx, s, remaining)
+	}
+	if ctx.Err() != nil {
+		return nil, unavailable
+	}
+	if req.state == "pending" && !d.archive.now().Before(req.until) {
+		req.state = "timed_out"
+	}
+	if h.sessions[grant] != s || !d.archive.now().Before(s.expires) {
 		return nil, unavailable
 	}
 	in.Conversation = s.resolveChat(in.Conversation, in.directoryAltID)
+	messageID = d.detailMessageID(s, in.Conversation, in.MessageID, nativeTarget)
+	if s.blockedChats[original] || s.blockedChats[in.Conversation] || s.blockedChats[in.directoryAltID] || s.detailMessageBlocked(in.MessageID, messageID, nativeTarget) {
+		return nil, missing
+	}
 	scope := d.archive.mac("phone-history-details", grant, s.id, in.Conversation, in.MessageID)
 	pos, err := d.archive.position(scope, in.Cursor)
 	if err != nil {
 		return nil, err
 	}
-	result := historyDetailsPage{historyState: historyState{"partial", meta.state}, ObservedAt: meta.observed, Chats: []historyChatDetail{}, Messages: []historyMessageDetail{}}
+	result := historyDetailsPage{historyState: historyState{"partial", req.state}, ObservedAt: req.observed, Chats: []historyChatDetail{}, Messages: []historyMessageDetail{}}
+	if req.state == "received" && in.Conversation != "" {
+		source, observed := meta.observationSource(in.Conversation, messageID)
+		if observed {
+			result.ObservedAt = meta.requests[source].observed
+		}
+		result.TargetObserved = &observed
+	}
 	ids := []string{}
 	if in.Conversation == "" {
 		for id := range meta.chats {
@@ -130,9 +230,11 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 			}
 		}
 	} else {
-
+		if chat, ok := meta.chats[in.Conversation]; ok && in.Cursor == "" {
+			result.Chats = append(result.Chats, chat)
+		}
 		for id, m := range meta.messages {
-			if id > pos.ID && m.Chat == in.Conversation && (in.MessageID == "" || in.MessageID == id) {
+			if id > pos.ID && m.Chat == in.Conversation && (messageID == "" || messageID == id) {
 				ids = append(ids, id)
 			}
 		}
@@ -157,7 +259,77 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 	return result, nil
 }
 
-func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, blob *waHistorySync.HistorySync) {
+func (s *historySession) detailMessageBlocked(id, canonical string, native *types.MessageInfo) bool {
+	return s.blockedMessages[id] || s.blockedMessages[canonical] || native != nil && directJID(native.Chat) && s.deletedDirect[native.ID]
+}
+
+func (meta *historyMetadata) observationSource(chat, message string) (historyDetailScope, bool) {
+	if message == "" {
+		c, ok := meta.chats[chat]
+		return c.source, ok
+	}
+	m, ok := meta.messages[message]
+	return m.source, ok && m.Chat == chat
+}
+
+// Find the closest strictly later key for a known message. Native history
+// uses whole seconds and excludes the anchor. For an unknown target the latest
+// eligible key offers a partial page; only a returned matching row is evidence.
+func (d *whatsappDevice) detailAnchor(s *historySession, in opInput, indexed []types.MessageInfo) (*types.MessageInfo, *types.MessageInfo) {
+	if in.Conversation == "" {
+		return nil, nil
+	}
+	refs := make([]types.MessageInfo, 0, len(indexed))
+	var target *types.MessageInfo
+	add := func(info types.MessageInfo, id string) {
+		cid := d.archive.threadID(info.Chat.String())
+		if (s.resolveChat(cid, "") != in.Conversation && cid != in.directoryAltID) || s.blockedChats[cid] {
+			return
+		}
+		if id == in.MessageID {
+			target = &info
+		}
+		if s.blockedMessages[id] || directJID(info.Chat) && s.deletedDirect[info.ID] {
+			return
+		}
+		refs = append(refs, info)
+	}
+	for _, ref := range indexed {
+		add(ref, d.archive.messageID(ref.Chat.String(), ref.ID))
+	}
+	for id, row := range s.texts {
+		if row.row.Conversation == in.Conversation {
+			add(row.info, id)
+		}
+	}
+	var anchor *types.MessageInfo
+	for i := range refs {
+		ref := &refs[i]
+		if target != nil {
+			if ref.Timestamp.Unix() <= target.Timestamp.Unix() || ref.ID == target.ID {
+				continue
+			}
+			if anchor == nil || ref.Timestamp.Before(anchor.Timestamp) || ref.Timestamp.Equal(anchor.Timestamp) && ref.ID < anchor.ID {
+				anchor = ref
+			}
+		} else if anchor == nil || ref.Timestamp.After(anchor.Timestamp) || ref.Timestamp.Equal(anchor.Timestamp) && ref.ID < anchor.ID {
+			anchor = ref
+		}
+	}
+	return anchor, target
+}
+
+func (d *whatsappDevice) detailMessageID(s *historySession, chat, id string, native *types.MessageInfo) string {
+	if native != nil {
+		if c, ok := s.chats[chat]; ok {
+			return d.archive.messageID(c.jid.String(), native.ID)
+		}
+	}
+	return id
+}
+
+func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, blob *waHistorySync.HistorySync, scope historyDetailScope) {
+	onlyChat := scope.chat
 	meta := s.details
 	now := d.archive.now()
 	// Provider push names are display labels, not authentication or identity.
@@ -175,11 +347,15 @@ func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, bl
 		}
 		j = d.chatJID(j)
 		cid := d.archive.threadID(j.String())
+		alt := historyConversationAlternate(c, j)
+		if onlyChat != "" && cid != onlyChat && (alt.IsEmpty() || d.archive.threadID(alt.String()) != onlyChat) {
+			continue
+		}
 		chat, ok := s.chats[cid]
 		if !ok {
 			continue
 		}
-		settings := historyChatDetail{ID: cid, Label: chat.Label, Archived: c.Archived, MarkedUnread: c.MarkedAsUnread, UnreadCount: c.UnreadCount}
+		settings := historyChatDetail{source: scope, ID: cid, Label: chat.Label, Archived: c.Archived, MarkedUnread: c.MarkedAsUnread, UnreadCount: c.UnreadCount}
 		if c.MuteEndTime != nil {
 			ends := c.GetMuteEndTime()
 			muted := ends > uint64(now.Unix())
@@ -203,7 +379,7 @@ func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, bl
 			if _, ok := s.texts[id]; !ok || historicalBody(w) == "" {
 				continue
 			}
-			detail := historyMessageDetail{ID: id, Chat: cid, Starred: w.Starred}
+			detail := historyMessageDetail{source: scope, ID: id, Chat: cid, Starred: w.Starred}
 			if old, ok := meta.messages[id]; ok {
 				meta.participants -= len(old.Receipts) + len(old.Reactions)
 			}

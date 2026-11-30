@@ -403,7 +403,7 @@ func (d *whatsappDevice) changeAccountVia(ctx context.Context, c accountWriter, 
 				if p.Error != 0 {
 					switch p.Error {
 					case 401, 403, 405:
-						return out, denied
+						return out, providerForbidden
 					case 404, 410:
 						return out, missing
 					case 400, 406:

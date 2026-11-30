@@ -233,7 +233,7 @@ func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
 		in.directoryCap = caps[0]
 	}
 	if values := r.Header.Values("X-MCPicnic-Message-Read"); len(values) > 0 {
-		if (op != observedPins && op != "whatsapp_read_history" && op != "whatsapp_request_older_history") || len(values) != 1 || values[0] != "1" {
+		if (op != observedPins && op != "whatsapp_read_history" && op != "whatsapp_request_older_history" && op != "whatsapp_history_details") || len(values) != 1 || values[0] != "1" {
 			err = denied
 		} else {
 			in.shareReadIDs = true
@@ -247,7 +247,7 @@ func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if values := r.Header.Values("X-MCPicnic-History-Wait"); len(values) > 0 {
-		if op != "whatsapp_read_history" || len(values) != 1 || values[0] != "1" {
+		if (op != "whatsapp_read_history" && op != "whatsapp_history_details" && op != "whatsapp_request_history_items") || len(values) != 1 || values[0] != "1" {
 			err = denied
 		} else {
 			in.historyWait = 9 * time.Second

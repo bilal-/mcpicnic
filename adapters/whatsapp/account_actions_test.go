@@ -195,7 +195,7 @@ func TestAccountDirectoriesAndChannelPagination(t *testing.T) {
 	}
 	input.Cursor = ""
 	fixture.fail = whatsmeow.ErrNotInGroup
-	if _, err = d.readAccountVia(ctx, fixture, "g", "whatsapp_list_group_members", input, grp); err != denied {
+	if _, err = d.readAccountVia(ctx, fixture, "g", "whatsapp_list_group_members", input, grp); err != providerForbidden {
 		t.Fatal(err)
 	}
 }
@@ -241,13 +241,34 @@ func TestAccountStateChangeReplayAndUncertainOutcomes(t *testing.T) {
 		t.Fatal("uncertain provider write replayed")
 	}
 	fixture.fail = whatsmeow.ErrIQForbidden
-	for range 2 {
-		if _, err := d.archive.onceAccountAction(ctx, "grant", "denied", "same", false, apply); err != denied {
-			t.Fatal(err)
-		}
+	if _, err := d.archive.onceAccountAction(ctx, "grant", "denied", "same", false, apply); err != providerForbidden {
+		t.Fatal(err)
+	}
+	fixture.fail = nil
+	if _, err := d.archive.onceAccountAction(ctx, "grant", "denied", "same", false, apply); err != providerForbidden {
+		t.Fatal("retry lost the original WhatsApp refusal", err)
 	}
 	if fixture.renames != 3 {
 		t.Fatal("rejected provider write replayed")
+	}
+	if _, err := d.archive.onceAccountAction(ctx, "grant", "new-intent", "same", false, apply); err != nil || fixture.renames != 4 {
+		t.Fatal("fresh intent failed after WhatsApp permission changed", err)
+	}
+}
+
+func TestAccountProviderSeparatesAuthorizationFromLinkState(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want *opError
+	}{
+		{whatsmeow.ErrIQNotAuthorized, providerForbidden},
+		{whatsmeow.ErrGroupInviteLinkUnauthorized, providerForbidden},
+		{whatsmeow.ErrNotLoggedIn, needsPairing},
+		{whatsmeow.ErrNotConnected, unavailable},
+	} {
+		if got := accountProviderError(tc.err); got != tc.want {
+			t.Errorf("%v mapped to %v, want %v", tc.err, got, tc.want)
+		}
 	}
 }
 
@@ -318,5 +339,105 @@ func TestPerChatExpiryIsAppliedAfterProviderAcceptance(t *testing.T) {
 	res, err := d.changeAccountVia(t.Context(), f, "g", "whatsapp_set_chat_timer", op, accountRef{jid: f.group, kind: "wdg."}, accountRef{})
 	if err != nil || res.Status != "accepted" {
 		t.Fatal(res, err)
+	}
+}
+
+type groupAccessFixture struct {
+	testAccountSource
+	lastGroup types.JID
+	reset     bool
+}
+
+func (f *groupAccessFixture) GetLinkedGroupsParticipants(ctx context.Context, group types.JID) ([]types.JID, error) {
+	f.lastGroup = group
+	return f.testAccountSource.GetLinkedGroupsParticipants(ctx, group)
+}
+
+func (f *groupAccessFixture) GetGroupRequestParticipants(_ context.Context, group types.JID) ([]types.GroupParticipantRequest, error) {
+	f.lastGroup = group
+	return []types.GroupParticipantRequest{{JID: f.person, RequestedAt: time.Unix(1700000000, 0)}}, f.fail
+}
+
+func (f *groupAccessFixture) GetGroupInviteLink(ctx context.Context, group types.JID, reset bool) (string, error) {
+	f.lastGroup, f.reset = group, reset
+	return f.testAccountSource.GetGroupInviteLink(ctx, group, reset)
+}
+
+func TestMembershipAndInviteReadsDistinguishProviderRefusal(t *testing.T) {
+	d, _ := historyFixture(t)
+	f := &groupAccessFixture{testAccountSource: testAccountSource{person: types.NewJID("101", types.HiddenUserServer)}}
+	group := types.NewJID("303", types.GroupServer)
+	for _, tc := range []struct {
+		op, kind string
+		refusal  error
+	}{
+		{"whatsapp_list_community_members", "wdm.", &whatsmeow.IQError{Code: 403, Text: "different-server-reason"}},
+		{"whatsapp_list_join_requests", "wdg.", whatsmeow.ErrIQNotAllowed},
+		{"whatsapp_get_group_invite", "wdg.", whatsmeow.ErrGroupInviteLinkUnauthorized},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			handle, err := d.archive.accountHandle("g", accountRef{jid: group, kind: tc.kind})
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, err := d.accountTarget(t.Context(), "g", handle, targetKinds(tc.op, ""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.fail = nil
+			page, err := d.readAccountVia(t.Context(), f, "g", tc.op, opInput{Limit: 25}, target)
+			if err != nil || len(page.Items) != 1 || f.lastGroup != group || f.reset {
+				t.Fatalf("read returned %v, %v; wrong target or reset: %v %t", page, err, f.lastGroup, f.reset)
+			}
+			f.fail = tc.refusal
+			_, err = d.readAccountVia(t.Context(), f, "g", tc.op, opInput{Limit: 25}, target)
+			if err != providerForbidden || providerForbidden.Code != "provider_forbidden" {
+				t.Fatalf("provider refusal: %v", err)
+			}
+			if _, err = d.accountTarget(t.Context(), "another-grant", handle, targetKinds(tc.op, "")); err != missing {
+				t.Fatalf("other grant resolved handle: %v", err)
+			}
+		})
+	}
+}
+
+type presenceWriter struct {
+	accountWriter
+	target types.JID
+	global types.Presence
+	chat   types.ChatPresence
+	media  types.ChatPresenceMedia
+}
+
+func (f *presenceWriter) SendPresence(_ context.Context, state types.Presence) error {
+	f.global = state
+	return nil
+}
+
+func (f *presenceWriter) SendChatPresence(_ context.Context, target types.JID, state types.ChatPresence, media types.ChatPresenceMedia) error {
+	f.target, f.chat, f.media = target, state, media
+	return nil
+}
+
+func TestPresenceWriteReportsSubmission(t *testing.T) {
+	d, _ := historyFixture(t)
+	j := types.NewJID("303", types.GroupServer)
+	for _, tc := range []struct {
+		action string
+		global types.Presence
+		chat   types.ChatPresence
+		media  types.ChatPresenceMedia
+	}{
+		{"online", types.PresenceAvailable, "", ""},
+		{"offline", types.PresenceUnavailable, "", ""},
+		{"typing", "", types.ChatPresenceComposing, types.ChatPresenceMediaText},
+		{"recording", "", types.ChatPresenceComposing, types.ChatPresenceMediaAudio},
+		{"paused", "", types.ChatPresencePaused, types.ChatPresenceMediaText},
+	} {
+		f := &presenceWriter{}
+		out, err := d.changeAccountVia(t.Context(), f, "g", "whatsapp_set_presence", opInput{accountActionInput: accountActionInput{Action: tc.action}}, accountRef{jid: j}, accountRef{})
+		if err != nil || out.Status != "submitted" || f.global != tc.global || f.chat != tc.chat || f.media != tc.media || (tc.chat != "" && f.target != j) {
+			t.Fatalf("%s: %+v %+v %v", tc.action, out, f, err)
+		}
 	}
 }

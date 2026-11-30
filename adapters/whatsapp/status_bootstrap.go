@@ -36,9 +36,16 @@ func (d *whatsappDevice) offerStatusBundle(e *events.Message) bool {
 	if !own(e.Info.Chat) || !own(e.Info.Sender) {
 		return true
 	}
-	// Only hold protocol transport metadata. Inline Status bytes are consumed only
-	// by on-demand requests scoped to an existing grant.
-	if len(n.GetInitialHistBootstrapInlinePayload()) != 0 || proto.Size(n) > 16*1024 || n.GetFileLength() == 0 || n.GetFileLength() > maxCompressedHistory ||
+	// Inline Status content must never be retained before a Status read. A
+	// currently open Status grant can consume a dedicated inline bundle.
+	if inline := n.GetInitialHistBootstrapInlinePayload(); len(inline) > 0 {
+		if len(inline) <= maxCompressedHistory && proto.Size(n)-len(inline) <= 16*1024 {
+			d.readInlineStatus(n)
+		}
+		return true
+	}
+	// Before consent only the short-lived encrypted download reference is eligible.
+	if proto.Size(n) > 16*1024 || n.GetFileLength() == 0 || n.GetFileLength() > maxCompressedHistory ||
 		!validDirectPath(n.GetDirectPath()) || len(n.GetMediaKey()) != 32 || len(n.GetFileSHA256()) != 32 || len(n.GetFileEncSHA256()) != 32 {
 		return true
 	}
@@ -56,6 +63,36 @@ func (d *whatsappDevice) offerStatusBundle(e *events.Message) bool {
 	f.bundles[e.Info.ID] = &statusBundle{e.Info.ID, now.Add(feedTTL), proto.Clone(n).(*waE2E.HistorySyncNotification)}
 	f.schedule(d.archive.now)
 	return true
+}
+
+func (d *whatsappDevice) readInlineStatus(n *waE2E.HistorySyncNotification) {
+	f := &d.feed
+	f.mu.Lock()
+	f.cleanup(d.archive.now())
+	active := make(map[feedScope]*feedSession)
+	for key, session := range f.sessions {
+		if key.op == feedStatuses {
+			active[key] = session
+		}
+	}
+	f.mu.Unlock()
+	if len(active) == 0 {
+		return
+	}
+	select {
+	case historyDownloadSlots <- struct{}{}:
+		defer func() { <-historyDownloadSlots }()
+	default:
+		return
+	}
+	// This decoder only touches the local payload when inline bytes are present.
+	snapshot, err := decodeHistoryChunk(context.Background(), nil, n)
+	if err != nil || snapshot.SyncType == nil || snapshot.GetSyncType() != waHistorySync.HistorySync_INITIAL_STATUS_V3 {
+		return
+	}
+	for key, session := range active {
+		d.ingestFeedSnapshot(key, session, snapshot)
+	}
 }
 
 func (d *whatsappDevice) readOfferedStatus(ctx context.Context, k feedScope, s *feedSession) {

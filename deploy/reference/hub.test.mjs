@@ -949,3 +949,61 @@ test('delayed WhatsApp history returns three texts in one cached tool call and c
   assert.equal(JSON.parse(restricted.content[0].text).code, 'access_denied');
   assert.equal(restricted.structuredContent, undefined);
 });
+
+test('every WhatsApp tool routes a provider refusal through MCP, while a read-only grant blocks every mutation before dispatch', async t => {
+  const s = await setup(t, () => Response.json({code:'provider_forbidden'}, {status:403}));
+  const entries = Object.entries(apps.whatsapp.operations);
+  const client = await s.register();
+  const flow = await s.begin(client);
+  const preview = await s.call('/api/consent?request=' + flow.request, {headers:{cookie:flow.cookie}}, alice);
+  const [account] = (await preview.json()).accounts;
+  const grant = await s.grant(client, alice, [
+    s.pick('a1', ...account.capabilities.map(cap => cap.id)),
+    s.pick('a2', ...account.read_only_permissions)
+  ]);
+  const values = {
+    query:'fixture', conversation_id:'chat', text:'Example', idempotency_key:'example', message_id:'message',
+    target_id:'fixture', item_id:'item', mime_type:'image/png', data_base64:'YQ==', target_conversation_id:'other',
+    emoji:'🙂', question:'Which?', options:['One','Two'], max_choices:1, display_name:'Fixture', phone_number:'+15550100100',
+    latitude:1, longitude:2, starred:true, duration_hours:24, title:'Fixture', starts_at:'2026-12-20T12:00:00Z'
+  };
+  for (const [name, {tool}] of entries) {
+    const {properties, required} = tool.inputSchema;
+    const args = {connection_id:'a1'};
+    for (const key of required.filter(k => k !== 'connection_id')) {
+      args[key] = properties[key].enum?.[0] ?? values[key];
+      assert.notEqual(args[key], undefined, name + ' fixture missing ' + key);
+    }
+    const call = async () => (await (await s.rpc(grant.access_token,'tools/call',{name,arguments:args})).json()).result;
+    const before = s.calls.length;
+    assert.equal(JSON.parse((await call()).content[0].text).code,'provider_forbidden',name);
+    assert.deepEqual(s.calls.slice(before).map(c => c.name),[name],name);
+    if (!tool.annotations.readOnlyHint) {
+      args.connection_id = 'a2';
+      assert.equal(JSON.parse((await call()).content[0].text).code,'access_denied',name);
+      assert.equal(s.calls.length,before+1,name);
+    }
+  }
+});
+
+test('targeted rich and detail requests negotiate wait and discard a result when the grant changes in flight', async t => {
+  let revoke = false;
+  const s = await setup(t, async name => {
+    if (revoke) await s.db.prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?')
+      .bind(JSON.stringify(['messaging.read']), 'a1').run();
+    if (name === 'whatsapp_request_history_items') return Response.json({history_coverage:'partial',sync_state:'received'});
+    return Response.json({history_coverage:'partial',sync_state:'received',observed_at:'2026-01-01T00:00:00Z',chats:[],messages:[]});
+  });
+  const client = await s.register();
+  for (const name of ['whatsapp_request_history_items','whatsapp_history_details']) {
+    const permissions = [...new Set([...apps.whatsapp.operations[name].required,'messaging.read'])];
+    const grant = await s.grant(client,alice,[s.pick('a1',...permissions)]);
+    const read = async () => (await (await s.rpc(grant.access_token,'tools/call',{name,arguments:{connection_id:'a1',conversation_id:'chat'}})).json()).result;
+    revoke = false;
+    assert.equal((await read()).structuredContent.sync_state,'received');
+    assert.equal(s.calls.at(-1).historyWait,'1');
+    if (name === 'whatsapp_history_details') assert.equal(s.calls.at(-1).messageRead,'1');
+    revoke = true;
+    assert.equal(JSON.parse((await read()).content[0].text).code,'access_denied');
+  }
+});

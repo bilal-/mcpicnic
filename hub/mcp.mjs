@@ -4,6 +4,8 @@ import { empty, hash, json, now, query, readBody, validToken } from './common.mj
 
 import { listJoinedGroupThreads, phoneReads, readWithHistory } from './whatsapp-history.mjs';
 
+const delayedHistoryReads = new Set(['whatsapp_read_history', 'whatsapp_history_details', 'whatsapp_request_history_items']);
+
 const modern = '2026-07-28';
 const legacy = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const versions = [modern, ...legacy];
@@ -193,17 +195,17 @@ async function toolRequest(call, req, env, grant, fetcher) {
     const allowed = latest ? JSON.parse(latest.permissions) : [];
     const needed = [...row.operations.get(params.name).required, ...row.operations.get(operation).required];
     if (directory.capability) needed.push(directory.capability);
-    if (operation === 'whatsapp_read_history' && access.messageRead) needed.push('messaging.read');
+    if (['whatsapp_read_history', 'whatsapp_history_details'].includes(operation) && access.messageRead) needed.push('messaging.read');
     return needed.every(id => allowed.includes(id));
   }
   async function callHistory(operation, phoneArgs) {
     // A recent-index read may precede this call. The phone can then take seconds to reply.
     if (!(await mayReturnHistory(operation))) return failure('access_denied');
     const result = await execute(env, grant, row, operation, phoneArgs, fetcher, access);
-    if (operation === 'whatsapp_read_history' && !(await mayReturnHistory(operation))) return failure('access_denied');
+    if (delayedHistoryReads.has(operation) && !(await mayReturnHistory(operation))) return failure('access_denied');
     return result;
   }
-  if (row.app_id === 'whatsapp' && params.name === 'whatsapp_read_history')
+  if (row.app_id === 'whatsapp' && delayedHistoryReads.has(params.name))
     return rpcResult(call.id, await callHistory(params.name, args));
   if (phoneName && row.operations.has(phoneName) && row.operations.get(phoneName).required.every(id => effective.includes(id))) {
     return rpcResult(call.id, await readWithHistory(params.name, args, callRequested, phoneArgs => callHistory(phoneName, phoneArgs), groupsAllowed));

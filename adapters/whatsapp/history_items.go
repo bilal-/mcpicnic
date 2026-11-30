@@ -13,8 +13,9 @@ import (
 )
 
 type historyRichRequest struct {
-	state string
-	until time.Time
+	state    string
+	until    time.Time
+	targeted bool
 }
 
 func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant string, in opInput) (any, error) {
@@ -26,15 +27,20 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 	if err != nil {
 		return nil, err
 	}
-	request := recentHistoryRequest()
-	typ := waE2E.HistorySyncType_RECENT_CONVERSATIONS_ON_DEMAND
+	var anchor *types.MessageInfo
 	if in.MessageID != "" {
 		item, err := d.findActionRecord(grant, scope.chat, in.MessageID)
 		if err != nil {
 			return nil, err
 		}
-		request = (&whatsmeow.Client{}).BuildHistorySyncRequest(&item.info, 50)
-		typ = waE2E.HistorySyncType_ON_DEMAND
+		anchor = &item.info
+	} else {
+		// This operation requires both recent-message and phone-history access.
+		// A known chat can use the same on-demand transport as an ordinary history read.
+		anchor, err = d.archive.indexedHistoryAnchor(ctx, scope.chat, in.directoryAltID)
+		if err != nil {
+			return nil, unavailable
+		}
 	}
 	requestKey := d.archive.mac("rich-history-request", scope.chat, in.MessageID)
 	h := &d.historical
@@ -45,30 +51,47 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 		h.mu.Unlock()
 		return nil, err
 	}
+	chat := s.resolveChat(scope.chat, in.directoryAltID)
+	if s.blockedChats[scope.chat] || s.blockedChats[chat] || s.blockedChats[in.directoryAltID] {
+		h.mu.Unlock()
+		return nil, missing
+	}
 	if s.rich == nil {
 		s.rich = make(map[string]*historyRichRequest)
 	}
 	state := s.rich[requestKey]
 	if state != nil {
-		if state.state == "pending" && !now.Before(state.until) {
-			state.state = "timed_out"
+		defer h.mu.Unlock()
+		return d.richHistoryResult(ctx, s, state, scope, in.historyWait)
+	}
+	if in.MessageID == "" {
+		anchor = s.chatHistoryAnchor(chat, "whatsapp_request_older_history", anchor)
+	}
+	request := recentHistoryRequest()
+	typ := waE2E.HistorySyncType_RECENT_CONVERSATIONS_ON_DEMAND
+	if anchor != nil {
+		if s.blockedChats[d.archive.threadID(anchor.Chat.String())] ||
+			s.blockedMessages[d.archive.messageID(anchor.Chat.String(), anchor.ID)] ||
+			(directJID(anchor.Chat) && s.deletedDirect[anchor.ID]) {
+			h.mu.Unlock()
+			return nil, missing
 		}
-		result := historyState{"partial", state.state}
-		h.mu.Unlock()
-		return result, nil
+		request = (&whatsmeow.Client{}).BuildHistorySyncRequest(anchor, 50)
+		typ = waE2E.HistorySyncType_ON_DEMAND
 	}
 	if len(s.rich) >= 16 {
 		h.mu.Unlock()
 		return nil, unavailable
 	}
-	state = &historyRichRequest{"pending", now.Add(historyResponseWindow)}
+	state = &historyRichRequest{state: "pending", until: now.Add(historyResponseWindow), targeted: anchor != nil}
 	s.rich[requestKey] = state
 	h.mu.Unlock()
 	onFailure := func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.sessions[grant] == s && s.rich[requestKey] == state && state.state == "pending" {
+		if h.sessions[grant] == s && s.rich[requestKey] == state && state.state != "received" {
 			state.state = "failed"
+			s.wakeReaders()
 		}
 	}
 	err = d.requestHistorySnapshot(ctx, grant, "history-rich:"+requestKey, request, typ, func(snapshot *waHistorySync.HistorySync) {
@@ -88,10 +111,29 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.sessions[grant] != s {
-		return nil, unavailable
+	return d.richHistoryResult(ctx, s, state, scope, in.historyWait)
+}
+
+// The caller holds the history lock. Reading status never issues another phone request.
+func (d *whatsappDevice) richHistoryResult(ctx context.Context, s *historySession, state *historyRichRequest, scope actionScope, wait time.Duration) (any, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		now := d.archive.now()
+		if ctx.Err() != nil || d.historical.sessions[scope.grant] != s || !now.Before(s.expires) {
+			return nil, unavailable
+		}
+		if s.blockedChats[scope.chat] {
+			return nil, missing
+		}
+		if state.state == "pending" && !now.Before(state.until) {
+			state.state = "timed_out"
+		}
+		remaining := time.Until(deadline)
+		if !state.targeted || state.state != "pending" || remaining <= 0 {
+			return historyState{"partial", state.state}, nil
+		}
+		d.waitHistoryChangeLocked(ctx, s, remaining)
 	}
-	return historyState{"partial", state.state}, nil
 }
 
 // Only this history request passes earlier provider messages to rich tools.

@@ -178,7 +178,7 @@ func (d *whatsappDevice) expireHistoryLocked(grant string, s *historySession) {
 	s.expired = true
 	s.timer.Stop()
 	for id, f := range h.flights {
-		if f.grant == grant && (f.purpose == "history-recent" || strings.HasPrefix(f.purpose, "history-older:") || f.purpose == "history-details" || strings.HasPrefix(f.purpose, "history-rich:")) {
+		if f.grant == grant && (f.purpose == "history-recent" || strings.HasPrefix(f.purpose, "history-older:") || f.purpose == "history-details" || strings.HasPrefix(f.purpose, "history-details:") || strings.HasPrefix(f.purpose, "history-rich:")) {
 			f.timer.Stop()
 			f.cancel()
 			delete(h.flights, id)
@@ -492,20 +492,27 @@ func (d *whatsappDevice) historyResponse(ctx context.Context, s *historySession,
 		if len(texts.Messages) != 0 || texts.State != "pending" || s.older[chat] == nil || remaining <= 0 {
 			return page, nil
 		}
-		if s.readers == nil {
-			s.readers = make(chan struct{})
-		}
-		changed := s.readers
-		h.mu.Unlock()
-		timer := time.NewTimer(remaining)
-		select {
-		case <-changed:
-		case <-timer.C:
-		case <-ctx.Done():
-		}
-		timer.Stop()
-		h.mu.Lock()
+		d.waitHistoryChangeLocked(ctx, s, remaining)
 	}
+}
+
+// Waiters release the device lock so a concurrent phone reply can update this
+// session. The caller holds the lock on entry and rechecks its grant on return.
+func (d *whatsappDevice) waitHistoryChangeLocked(ctx context.Context, s *historySession, remaining time.Duration) {
+	h := &d.historical
+	if s.readers == nil {
+		s.readers = make(chan struct{})
+	}
+	changed := s.readers
+	h.mu.Unlock()
+	timer := time.NewTimer(remaining)
+	select {
+	case <-changed:
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	timer.Stop()
+	h.mu.Lock()
 }
 
 func (d *whatsappDevice) historyResult(s *historySession, grant, op string, in opInput) (any, error) {
@@ -716,6 +723,7 @@ func (d *whatsappDevice) removeHistoricalText(s *historySession, id string) {
 		s.details.removeMessage(id)
 	}
 	s.blockedMessages[id] = true
+	s.wakeReaders()
 	if t, ok := s.texts[id]; ok {
 		delete(s.texts, id)
 		s.bytes -= len(t.row.Text)

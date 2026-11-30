@@ -199,35 +199,45 @@ func (a *archive) scope(grant, op string, in opInput) string {
 // indexedHistoryAnchor reads only the native reference required by the phone.
 // Rows predating native-key storage, expired texts and deleted texts cannot anchor a request.
 func (a *archive) indexedHistoryAnchor(ctx context.Context, chat, alternate string) (*types.MessageInfo, error) {
+	refs, err := a.indexedHistoryReferences(ctx, chat, alternate, 1)
+	if err != nil || len(refs) == 0 {
+		return nil, err
+	}
+	return &refs[0], nil
+}
+
+// Read native keys only. Targeted metadata can use the nearest later key in
+// this bounded, authorized index because WhatsApp pages before its anchor.
+func (a *archive) indexedHistoryReferences(ctx context.Context, chat, alternate string, limit int) ([]types.MessageInfo, error) {
 	if !a.active.Load() || chat == "" {
 		return nil, nil
 	}
-	// Older installations may have texts from before native keys were retained.
 	var hasKeys bool
-	if err := a.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_message_keys')").Scan(&hasKeys); err != nil {
+	if err := a.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_message_keys')").Scan(&hasKeys); err != nil || !hasKeys {
 		return nil, err
 	}
-	if !hasKeys {
-		return nil, nil
-	}
-	var address, native string
-	var ms int64
-	var fromMe bool
-	err := a.db.QueryRowContext(ctx, `SELECT m.jid,k.native,m.ts,m.outgoing
- FROM messages AS m JOIN action_message_keys AS k ON k.message=m.id
- WHERE m.thread IN (?,?) AND m.ts>=? ORDER BY m.ts,m.id LIMIT 1`,
-		chat, alternate, a.now().Add(-historyAge).UnixMilli()).Scan(&address, &native, &ms, &fromMe)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+	rows, err := a.db.QueryContext(ctx, `SELECT m.jid,k.native,m.ts,m.outgoing FROM messages AS m
+		JOIN action_message_keys AS k ON k.message=m.id WHERE m.thread IN (?,?) AND m.ts>=?
+		ORDER BY m.ts,m.id LIMIT ?`, chat, alternate, a.now().Add(-historyAge).UnixMilli(), limit)
 	if err != nil {
 		return nil, err
 	}
-	j, err := types.ParseJID(address)
-	if err != nil || j.IsEmpty() || (!directJID(j) && j.Server != types.GroupServer) || native == "" {
-		return nil, nil
+	defer rows.Close()
+	var refs []types.MessageInfo
+	for rows.Next() {
+		var address, native string
+		var ms int64
+		var fromMe bool
+		if err := rows.Scan(&address, &native, &ms, &fromMe); err != nil {
+			return nil, err
+		}
+		j, err := types.ParseJID(address)
+		if err != nil || j.IsEmpty() || (!directJID(j) && j.Server != types.GroupServer) || native == "" {
+			continue
+		}
+		refs = append(refs, types.MessageInfo{ID: native, Timestamp: time.UnixMilli(ms), MessageSource: types.MessageSource{Chat: j, IsFromMe: fromMe, IsGroup: j.Server == types.GroupServer}})
 	}
-	return &types.MessageInfo{ID: native, Timestamp: time.UnixMilli(ms), MessageSource: types.MessageSource{Chat: j, IsFromMe: fromMe, IsGroup: j.Server == types.GroupServer}}, nil
+	return refs, rows.Err()
 }
 
 func (a *archive) target(ctx context.Context, id, self string) (string, error) {

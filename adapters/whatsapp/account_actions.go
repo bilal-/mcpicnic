@@ -433,7 +433,7 @@ func (a *archive) onceAccountAction(ctx context.Context, grant, key, fp string, 
 	if providerErr != nil {
 		mapped := accountProviderError(providerErr)
 		switch mapped {
-		case denied, invalid, missing:
+		case providerForbidden, denied, invalid, missing:
 			result = mapped.Code
 		default:
 			return accountChangeResult{}, uncertain
@@ -451,7 +451,7 @@ func (a *archive) onceAccountAction(ctx context.Context, grant, key, fp string, 
 	return savedAccountResult(result)
 }
 func savedAccountResult(raw string) (accountChangeResult, error) {
-	for _, e := range []*opError{missing, denied, invalid} {
+	for _, e := range []*opError{missing, providerForbidden, denied, invalid} {
 		if raw == e.Code {
 			return accountChangeResult{}, e
 		}
@@ -462,21 +462,38 @@ func savedAccountResult(raw string) (accountChangeResult, error) {
 	}
 	return out, nil
 }
+
+// WhatsApp rejected the request. Its IQ status alone does not identify a role or a pairing failure.
+var providerForbidden = &opError{"provider_forbidden", "WhatsApp refused this action for the linked account or target.", http.StatusForbidden}
+
 func accountProviderError(err error) *opError {
 	var typed *opError
 	if errors.As(err, &typed) {
 		return typed
 	}
-	switch {
-	case errors.Is(err, whatsmeow.ErrIQForbidden), errors.Is(err, whatsmeow.ErrIQNotAllowed), errors.Is(err, whatsmeow.ErrNotInGroup), errors.Is(err, whatsmeow.ErrIQNotAuthorized):
-		return denied
-	case errors.Is(err, whatsmeow.ErrIQNotFound), errors.Is(err, whatsmeow.ErrIQGone):
-		return missing
-	case errors.Is(err, whatsmeow.ErrIQNotAcceptable), errors.Is(err, whatsmeow.ErrIQBadRequest):
-		return invalid
-	default:
-		return unavailable
+	if errors.Is(err, whatsmeow.ErrNotLoggedIn) {
+		return needsPairing
 	}
+	if errors.Is(err, whatsmeow.ErrNotInGroup) || errors.Is(err, whatsmeow.ErrGroupInviteLinkUnauthorized) {
+		return providerForbidden
+	}
+	if errors.Is(err, whatsmeow.ErrGroupNotFound) {
+		return missing
+	}
+	// Some server variants use different reason strings for the same IQ status.
+	// Do not return the native error text, which can contain private identifiers.
+	var iq *whatsmeow.IQError
+	if errors.As(err, &iq) {
+		switch iq.Code {
+		case 401, 403, 405:
+			return providerForbidden
+		case 404, 410:
+			return missing
+		case 400, 406:
+			return invalid
+		}
+	}
+	return unavailable
 }
 
 func (a *archive) accountPage(grant, scope string, cursor position, entries []accountEntry, limit int) (accountPage, error) {

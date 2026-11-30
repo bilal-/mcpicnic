@@ -11,8 +11,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
@@ -269,6 +271,19 @@ func (d *whatsappDevice) observeFeed(event any) {
 				s.put(row)
 			}
 		} else {
+			if e, ok := event.(*events.AppState); ok {
+				if e.SyncActionValue == nil {
+					continue
+				}
+				if e.GetDeleteIndividualCallLog() != nil {
+					// A deletion may lack a unique call ID. Invalidate this temporary
+					// view so an in-flight old snapshot cannot restore the entry.
+					delete(f.sessions, k)
+				} else if row, ok := d.callLogRow(k, e.GetCallLogAction().GetCallLogRecord(), now); ok && !row.Time.Before(s.started) {
+					s.put(row)
+				}
+				continue
+			}
 			var meta types.BasicCallMeta
 			state := ""
 			switch e := event.(type) {
@@ -328,30 +343,41 @@ func (d *whatsappDevice) ingestFeedSnapshot(k feedScope, s *feedSession, snapsho
 			}
 		}
 	} else {
+		now := d.archive.now()
 		for _, call := range snapshot.GetCallLogRecords() {
-			if call == nil || call.GetCallID() == "" || call.GetStartTime() <= 0 {
-				continue
+			if row, ok := d.callLogRow(k, call, now); ok {
+				s.put(row)
 			}
-			ts := time.Unix(call.GetStartTime(), 0).UTC()
-			if call.GetStartTime() > 100000000000 {
-				ts = time.UnixMilli(call.GetStartTime()).UTC()
-			}
-			if ts.After(d.archive.now().Add(time.Minute)) {
-				continue
-			}
-			state := "unknown"
-			if call.CallResult != nil {
-				state = strings.ToLower(call.GetCallResult().String())
-			}
-			kind := "audio"
-			if call.GetIsVideo() {
-				kind = "video"
-			}
-			s.put(feedItem{ID: d.feedID(k.grant, k.op, "", call.GetCallID()), Kind: kind, Time: ts, Author: bounded(call.GetCallCreatorJID(), 192), State: state})
 		}
 	}
 	f.schedule(d.archive.now)
 }
+func (d *whatsappDevice) callLogRow(k feedScope, call *waSyncAction.CallLogRecord, now time.Time) (feedItem, bool) {
+	if call.GetCallID() == "" || len(call.GetCallID()) > 512 || call.GetStartTime() <= 0 {
+		return feedItem{}, false
+	}
+	ts := time.Unix(call.GetStartTime(), 0).UTC()
+	if call.GetStartTime() > 100000000000 {
+		ts = time.UnixMilli(call.GetStartTime()).UTC()
+	}
+	if ts.After(now.Add(time.Minute)) {
+		return feedItem{}, false
+	}
+	state := "unknown"
+	if call.CallResult != nil {
+		state = strings.ToLower(call.GetCallResult().String())
+	}
+	kind := "audio"
+	if call.GetIsVideo() {
+		kind = "video"
+	}
+	actor := call.GetCallCreatorJID()
+	if j, err := types.ParseJID(actor); err == nil && !j.IsEmpty() {
+		actor = j.ToNonAD().String()
+	}
+	return feedItem{ID: d.feedID(k.grant, k.op, actor, call.GetCallID()), Kind: kind, Time: ts, Author: bounded(actor, 192), State: state}, true
+}
+
 func (d *whatsappDevice) readFeed(ctx context.Context, k feedScope, fetchSnapshot bool) (feedPage, error) {
 	f := &d.feed
 	now := d.archive.now()
@@ -366,14 +392,13 @@ func (d *whatsappDevice) readFeed(ctx context.Context, k feedScope, fetchSnapsho
 			f.mu.Unlock()
 			return feedPage{}, unavailable
 		}
-		s = &feedSession{started: now, state: "not_requested", items: make(map[string]feedItem), removed: make(map[string]bool)}
+		s = &feedSession{started: now, until: now.Add(feedTTL), state: "not_requested", items: make(map[string]feedItem), removed: make(map[string]bool)}
 		f.sessions[k] = s
 	}
-	s.until = now.Add(feedTTL)
-	if s.state == "requested" && now.Sub(s.attempt) > time.Minute {
+	if s.state == "requested" && now.Sub(s.attempt) >= historyResponseWindow {
 		s.state = "timed_out"
 	}
-	request := fetchSnapshot && (s.attempt.IsZero() || ((s.state == "failed" || s.state == "timed_out") && now.Sub(s.attempt) > time.Minute))
+	request := fetchSnapshot && s.attempt.IsZero() && s.state != "received"
 	if request {
 		s.attempt = now
 		s.state = "requested"
@@ -382,6 +407,9 @@ func (d *whatsappDevice) readFeed(ctx context.Context, k feedScope, fetchSnapsho
 	f.mu.Unlock()
 	if k.op == feedStatuses {
 		d.readOfferedStatus(ctx, k, s)
+		f.mu.Lock()
+		request = request && f.sessions[k] == s && s.state != "received"
+		f.mu.Unlock()
 	}
 	if request {
 		packet := recentHistoryRequest()
@@ -494,6 +522,13 @@ type feedPreflight struct{ err error }
 
 func (e *feedPreflight) Error() string { return e.err.Error() }
 
+type feedProvider interface {
+	actionUploader
+	actionMediaDownloader
+	SendMessage(context.Context, types.JID, *waE2E.Message, ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error)
+	RejectCall(context.Context, types.JID, string) error
+}
+
 func (d *whatsappDevice) executeFeed(ctx context.Context, grant, op string, in opInput) (any, error) {
 	if grant == "" {
 		return nil, denied
@@ -502,6 +537,10 @@ func (d *whatsappDevice) executeFeed(ctx context.Context, grant, op string, in o
 	if d.client == nil || identity == nil || identity.jid.IsEmpty() || d.Status() != "ready" {
 		return nil, unavailable
 	}
+	return d.executeReadyFeed(ctx, grant, op, in, identity.jid, d.client)
+}
+
+func (d *whatsappDevice) executeReadyFeed(ctx context.Context, grant, op string, in opInput, self types.JID, peer feedProvider) (any, error) {
 	switch op {
 	case feedStatuses, feedCalls:
 		return d.readFeed(ctx, feedScope{grant, op}, false)
@@ -515,7 +554,7 @@ func (d *whatsappDevice) executeFeed(ctx context.Context, grant, op string, in o
 		if !ok || item.media == nil {
 			return nil, missing
 		}
-		result, err := downloadActionMedia(ctx, d.client, item.media)
+		result, err := downloadActionMediaTo(ctx, peer, item.media)
 		if err != nil {
 			return nil, err
 		}
@@ -525,17 +564,17 @@ func (d *whatsappDevice) executeFeed(ctx context.Context, grant, op string, in o
 		return result, nil
 	case publishMediaStatus:
 		return d.feedMutation(ctx, grant, op, in, func() (string, error) {
-			payload, err := uploadActionMedia(ctx, d.client, in)
+			payload, err := uploadActionMedia(ctx, peer, in)
 			if err != nil {
 				return "", &feedPreflight{unavailable}
 			}
-			reply, err := d.client.SendMessage(ctx, types.StatusBroadcastJID, payload)
-			return d.feedID(grant, feedStatuses, identity.jid.String(), reply.ID), err
+			reply, err := peer.SendMessage(ctx, types.StatusBroadcastJID, payload)
+			return d.feedID(grant, feedStatuses, self.String(), reply.ID), err
 		})
 	case publishStatus:
 		return d.feedMutation(ctx, grant, op, in, func() (string, error) {
-			response, err := d.client.SendMessage(ctx, types.StatusBroadcastJID, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(in.Text)}})
-			return d.feedID(grant, feedStatuses, identity.jid.String(), response.ID), err
+			response, err := peer.SendMessage(ctx, types.StatusBroadcastJID, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(in.Text)}})
+			return d.feedID(grant, feedStatuses, self.String(), response.ID), err
 		})
 	case rejectOffer:
 		return d.feedMutation(ctx, grant, op, in, func() (string, error) {
@@ -543,7 +582,18 @@ func (d *whatsappDevice) executeFeed(ctx context.Context, grant, op string, in o
 			if !ok || item.State != "ringing" || item.raw == "" || d.archive.now().Sub(item.Time) > time.Minute {
 				return "", &feedPreflight{missing}
 			}
-			return in.Item, d.client.RejectCall(ctx, item.from, item.raw)
+			if err := peer.RejectCall(ctx, item.from, item.raw); err != nil {
+				return "", err
+			}
+			d.feed.mu.Lock()
+			if session := d.feed.sessions[feedScope{grant, feedCalls}]; session != nil {
+				if current, ok := session.items[in.Item]; ok && current.State == "ringing" {
+					current.State = "rejected"
+					session.items[in.Item] = current
+				}
+			}
+			d.feed.mu.Unlock()
+			return in.Item, nil
 		})
 	default:
 		return nil, missing

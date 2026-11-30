@@ -153,7 +153,12 @@ func attachmentFrom(m *waE2E.Message) (actionMedia, bool) {
 	}
 	return a, true
 }
-func uploadActionMedia(ctx context.Context, client *whatsmeow.Client, in opInput) (*waE2E.Message, error) {
+
+type actionUploader interface {
+	Upload(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
+}
+
+func uploadActionMedia(ctx context.Context, client actionUploader, in opInput) (*waE2E.Message, error) {
 	data, err := base64.StdEncoding.Strict().DecodeString(in.Data)
 	if err != nil || len(data) == 0 || len(data) > attachmentLimit {
 		return nil, invalid
