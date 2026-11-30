@@ -70,10 +70,16 @@ func (a *archive) init(ctx context.Context) error {
 		return errors.New("invalid private operation state")
 	}
 	a.active.Store(active)
+	if err := a.initReceipts(ctx); err != nil {
+		return err
+	}
 	return a.prune(ctx)
 }
 func (a *archive) prune(ctx context.Context) error {
 	now := a.now()
+	if _, err := a.db.ExecContext(ctx, "DELETE FROM receipt_watches WHERE expires<=?", now.UnixMilli()); err != nil {
+		return err
+	}
 	if _, err := a.db.ExecContext(ctx, "DELETE FROM messages WHERE ts < ?", now.Add(-historyAge).UnixMilli()); err != nil {
 		return err
 	}
@@ -127,7 +133,7 @@ func bounded(s string, limit int) string {
 }
 func (a *archive) threadID(jid string) string      { return a.mac("thread", jid) }
 func (a *archive) messageID(jid, id string) string { return a.mac("message", jid, id) }
-func (a *archive) put(ctx context.Context, jid, id, label, sender, text string, at time.Time) error {
+func (a *archive) put(ctx context.Context, jid, id, label, sender, text string, at time.Time, outgoing bool) error {
 	if !a.active.Load() || text == "" || id == "" || jid == "" {
 		return nil
 	}
@@ -140,7 +146,7 @@ func (a *archive) put(ctx context.Context, jid, id, label, sender, text string, 
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO messages(id,thread,jid,label,sender,ts,body) VALUES(?,?,?,?,?,?,?)", a.messageID(jid, id), a.threadID(jid), jid, bounded(label, 192), bounded(sender, 192), at.UnixMilli(), bounded(text, 16384))
+	_, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO messages(id,thread,jid,label,sender,ts,body,outgoing) VALUES(?,?,?,?,?,?,?,?)", a.messageID(jid, id), a.threadID(jid), jid, bounded(label, 192), bounded(sender, 192), at.UnixMilli(), bounded(text, 16384), outgoing)
 	if err != nil {
 		return err
 	}
@@ -197,7 +203,7 @@ func (a *archive) read(ctx context.Context, self, grant, op string, in opInput) 
 	if err != nil {
 		return nil, err
 	}
-	if op == "read_thread" {
+	if op == "read_thread" && in.directoryJID == "" {
 		if _, err := a.target(ctx, in.Conversation, self); err != nil {
 			return nil, err
 		}
@@ -211,8 +217,8 @@ func (a *archive) read(ctx context.Context, self, grant, op string, in opInput) 
 	q := "SELECT id,thread,sender,ts,body FROM messages WHERE ts>=?"
 	args := []any{a.now().Add(-historyAge).UnixMilli()}
 	if op == "read_thread" {
-		q += " AND thread=?"
-		args = append(args, in.Conversation)
+		q += " AND thread IN (?,?)"
+		args = append(args, in.Conversation, in.directoryAltID)
 		if p.ID != "" {
 			q += " AND (ts,id)>(?,?)"
 			args = append(args, p.TS, p.ID)
@@ -312,13 +318,18 @@ func (a *archive) send(ctx context.Context, self, grant string, in opInput, read
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
+	if in.directoryExpired {
+		return nil, missing
+	}
 	if !ready {
 		return nil, unavailable
 	}
 	// Resolve only this connection's opaque handle. Verify before reserving
 	// the send key so rejected or offline requests never imply a dispatch.
 	jid := self
-	if self == "" || in.Conversation != a.threadID(self) {
+	if in.directoryJID != "" {
+		jid = in.directoryJID
+	} else if self == "" || in.Conversation != a.threadID(self) {
 		err = tx.QueryRowContext(ctx, "SELECT jid FROM messages WHERE thread=? AND ts>=? LIMIT 1", in.Conversation, now.Add(-historyAge).UnixMilli()).Scan(&jid)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, missing
@@ -351,11 +362,11 @@ func (a *archive) send(ctx context.Context, self, grant string, in opInput, read
 	opaque := a.messageID(jid, id)
 	saveCtx, stop := context.WithTimeout(context.Background(), 4*time.Second)
 	defer stop()
-	if _, err = a.db.ExecContext(saveCtx, "UPDATE sends SET result=? WHERE key=?", opaque, key); err != nil {
+	if _, err = a.db.ExecContext(saveCtx, "UPDATE sends SET result=?,receipt_thread=?,receipt_audience=? WHERE key=?", opaque, a.threadID(jid), receiptAudience(jid), key); err != nil {
 		return nil, uncertain
 	}
 	// Messages sent from this linked device need not arrive as incoming events.
 	// Make acknowledged outbound text visible only in an already active index.
-	_ = a.put(saveCtx, jid, id, "", "You", in.Text, now)
+	_ = a.put(saveCtx, jid, id, "", "You", in.Text, now, true)
 	return sent{"accepted", opaque}, nil
 }

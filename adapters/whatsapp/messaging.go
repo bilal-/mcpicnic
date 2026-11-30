@@ -24,6 +24,39 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 		return nil, unavailable
 	}
 	self := identity.jid.String()
+	if k, ok := operationDirectory(op); ok {
+		return d.listDirectory(ctx, k, grant, in)
+	}
+	if err := d.archive.resolveDirectory(grant, &in); err != nil {
+		return nil, err
+	}
+	// Previously reserved sends may still be checked after their short-lived
+	// directory handle expires; the send path rejects any fresh dispatch.
+	if in.directoryExpired && op != "send_message" {
+		return nil, missing
+	}
+	if in.directoryJID != "" && (op == "read_thread" || op == "get_message_receipt") {
+		jid, err := types.ParseJID(in.directoryJID)
+		if err != nil {
+			return nil, missing
+		}
+		if directJID(jid) {
+			alt, err := d.directory.alternate(ctx, jid)
+			if err != nil {
+				return nil, unavailable
+			}
+			if directJID(alt) && alt.Server != jid.Server {
+				in.directoryAltID = d.archive.threadID(alt.ToNonAD().String())
+			}
+		}
+	}
+	if op == "get_message_receipt" {
+		result, err := d.archive.messageReceipt(ctx, in.Conversation, in.MessageID)
+		if err != nil || in.directoryAltID == "" || result.Audience != "unknown" {
+			return result, err
+		}
+		return d.archive.messageReceipt(ctx, in.directoryAltID, in.MessageID)
+	}
 	if op != "send_message" {
 		return d.archive.read(ctx, self, grant, op, in)
 	}
@@ -88,7 +121,7 @@ func (d *whatsappDevice) indexEvent(ctx context.Context, e *events.Message) {
 	if jid.Server == types.GroupServer {
 		label = "Group " + d.archive.threadID(address)[:6]
 	}
-	_ = d.archive.put(ctx, address, e.Info.ID, label, sender, body, e.Info.Timestamp)
+	_ = d.archive.put(ctx, address, e.Info.ID, label, sender, body, e.Info.Timestamp, e.Info.IsFromMe)
 }
 func (d *whatsappDevice) removeIndexed(ctx context.Context, jid, id string) {
 	if id != "" {

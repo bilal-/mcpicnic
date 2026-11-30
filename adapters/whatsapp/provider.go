@@ -32,6 +32,7 @@ type device interface {
 }
 
 type whatsappDevice struct {
+	directory       directorySource
 	store           *sqlstore.Container
 	client          *whatsmeow.Client
 	paired          atomic.Bool
@@ -63,7 +64,7 @@ func openDevice(ctx context.Context, dir string) (device, error) {
 		return nil, err
 	}
 	maintenanceCtx, stop := context.WithCancel(ctx)
-	d := &whatsappDevice{store: container, client: client, archive: history, stopMaintenance: stop, maintenanceDone: make(chan struct{})}
+	d := &whatsappDevice{directory: whatsAppDirectory{client}, store: container, client: client, archive: history, stopMaintenance: stop, maintenanceDone: make(chan struct{})}
 	d.setIdentity(session.GetJID(), session.GetLID())
 	go func() { defer close(d.maintenanceDone); history.maintain(maintenanceCtx) }()
 	d.paired.Store(session.ID != nil)
@@ -74,6 +75,8 @@ func openDevice(ctx context.Context, dir string) (device, error) {
 		case *events.PairSuccess:
 			d.setIdentity(e.ID, e.LID)
 			d.paired.Store(true)
+		case *events.Receipt:
+			d.observeReceipt(ctx, e)
 		case *events.Message:
 			d.indexEvent(ctx, e)
 		case *events.DeleteForMe:

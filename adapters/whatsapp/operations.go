@@ -28,7 +28,13 @@ var (
 	uncertain    = &opError{"delivery_unknown", "The send may have reached WhatsApp. Reuse the same key to check its status.", 409}
 )
 
+var denied = &opError{"access_denied", "A valid grant for this operation is required.", 403}
+
 type opInput struct {
+	MessageID                              string
+	directoryCap, directoryJID             string
+	directoryAltID                         string
+	directoryExpired                       bool
 	Query, Conversation, Text, Key, Cursor string
 	Limit                                  int
 }
@@ -66,7 +72,10 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 	}
 	fields := map[string]any{}
 	switch op {
-	case "list_threads":
+	case "list_threads", "whatsapp_list_groups", "whatsapp_list_communities", "whatsapp_list_contacts":
+	case "get_message_receipt":
+		fields["conversation_id"] = &in.Conversation
+		fields["message_id"] = &in.MessageID
 	case "search_messages":
 		fields["query"] = &in.Query
 	case "read_thread":
@@ -78,7 +87,8 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 	default:
 		return in, missing
 	}
-	if op != "send_message" {
+	paged := op != "send_message" && op != "get_message_receipt"
+	if paged {
 		in.Limit = 25
 		fields["limit"] = &in.Limit
 		fields["cursor"] = &in.Cursor
@@ -111,16 +121,19 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 	if err != nil || last != json.Delim('}') || dec.Decode(&struct{}{}) != io.EOF {
 		return in, invalid
 	}
-	if op != "send_message" && (in.Limit < 1 || in.Limit > 100 || len(in.Cursor) > 512) {
+	if paged && (in.Limit < 1 || in.Limit > 100 || len(in.Cursor) > 512) {
 		return in, invalid
 	}
 	if op == "search_messages" && (strings.TrimSpace(in.Query) == "" || utf8.RuneCountInString(in.Query) > 1000) {
 		return in, invalid
 	}
-	if (op == "send_message" || op == "read_thread") && (in.Conversation == "" || len(in.Conversation) > 512) {
+	if (op == "send_message" || op == "read_thread" || op == "get_message_receipt") && (in.Conversation == "" || len(in.Conversation) > 512) {
 		return in, invalid
 	}
 	if op == "send_message" && (strings.TrimSpace(in.Text) == "" || utf8.RuneCountInString(in.Text) > 4096 || strings.TrimSpace(in.Key) == "" || utf8.RuneCountInString(in.Key) > 128) {
+		return in, invalid
+	}
+	if op == "get_message_receipt" && (in.MessageID == "" || len(in.MessageID) > 512) {
 		return in, invalid
 	}
 	return in, nil
@@ -157,6 +170,11 @@ func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	op := r.PathValue("op")
 	in, err := parseOperation(op, r, w)
+	if caps := r.Header.Values("X-MCPicnic-Directory-Capability"); len(caps) > 1 {
+		err = denied
+	} else if len(caps) == 1 {
+		in.directoryCap = caps[0]
+	}
 	var result any
 	if err == nil {
 		result, err = m.execute(r.Context(), r.Header.Get("X-MCPicnic-Owner"), r.PathValue("id"), grant, op, in)

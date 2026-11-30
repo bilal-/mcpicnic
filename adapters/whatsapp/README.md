@@ -45,3 +45,21 @@ The three read operations default to 25 results and allow up to 100 per page. Pa
 The first authorized read operation activates a connection’s live index. It records subsequent direct and group text events and acknowledged text sent through this adapter. Incoming view-once, disappearing, spoiler and media events are excluded. WhatsApp history archives are never downloaded. Each connection retains its latest 1,000 indexed texts, up to 16 KiB per text, for up to seven days. Reads apply the cutoff immediately. The service purges expired rows at startup and every minute while running, and removes the local index on unlink. Stored data includes text, chat identifiers, sender labels and timestamps. Keep the state volume and any backups encrypted and set backup retention to match your policy.
 
 A send reserves its key on disk before dispatch. Reusing the key with the same grant, connection, text and destination returns the recorded acknowledgment or `delivery_unknown`. Different content returns `conflict`. Acknowledgment means WhatsApp accepted the send. A timeout, concurrent attempt or process interruption can leave delivery uncertain. Reuse the same key to check without redispatching. Avoid creating a fresh key unless the user intends a separate send. Send fingerprints and acknowledgments expire after 48 hours. The adapter rejects new sends if a connection reaches 8,192 retained keys. Queries, tool invocations and send bodies are never written to a log.
+
+
+### WhatsApp directories and receipts
+
+Each directory uses its own explicit permission. A directory request accepts optional `limit` and `cursor`. The response contains `items` with `id` and `label`, and a `next_cursor` when more results are available. Directory requests leave the text index inactive until a messaging read requests it.
+
+| Operation | Required capability | What it lists |
+| --- | --- | --- |
+| `whatsapp_list_groups` | `whatsapp.groups_read` | Groups the account has joined. The provider supplies group subjects. |
+| `whatsapp_list_communities` | `whatsapp.communities_read` | Parent communities among the account’s memberships. |
+| `whatsapp_list_contacts` | `whatsapp.contacts_read` | Named direct identities already known to the linked device. Contact presence alone does not establish a conversation history. |
+| `get_message_receipt` | `whatsapp.receipts_read` | Evidence of provider acceptance, delivery or reading for one known outgoing message in a known conversation. |
+
+The group directory uses whatsmeow’s read-only participating-groups transport, skipping participant and description requests. It parses only subjects, group IDs and the community-parent marker. Contact discovery reads the device’s existing contact and identity stores. The adapter does not create a persistent copy of these directories.
+
+Group and contact IDs are encrypted for the connection and grant. They expire after an hour. The gateway must check the matching live directory permission alongside the ordinary read, send or receipt permission and forward that directory capability in `X-MCPicnic-Directory-Capability`. Community IDs can only identify a community. A read of a newly discovered group or contact can return an empty partial page. No archived WhatsApp history is downloaded. Re-list after a directory handle expires. Preserve the original send key to check a previous attempt without dispatching it again.
+
+The first permitted receipt check for an identifiable outgoing message starts a watch for future evidence. The response includes `state`, `audience`, `coverage`, and where available `observed_at`. Missing receipt evidence is reported as unknown. A group result reflects a receipt from at least one recipient. It never promises all members received or read the message. The watch does not store a participant list or message content.

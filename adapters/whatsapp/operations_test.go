@@ -28,7 +28,7 @@ func testArchive(t *testing.T) *archive {
 }
 func putTest(t *testing.T, a *archive, jid, id, body string, at time.Time) {
 	t.Helper()
-	if err := a.put(t.Context(), jid, id, "A name", "Sender", body, at); err != nil {
+	if err := a.put(t.Context(), jid, id, "A name", "Sender", body, at, false); err != nil {
 		t.Fatal(err)
 	}
 }

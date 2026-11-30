@@ -1,0 +1,276 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"go.mau.fi/whatsmeow"
+	waBinary "go.mau.fi/whatsmeow/binary"
+	"go.mau.fi/whatsmeow/types"
+)
+
+// Directory handles are transient. The prefix lets the hub check the extra live
+// capability, while the sealed body authenticates the scope at the adapter.
+type dirKind struct{ op, cap, prefix string }
+
+var directoryKinds = []dirKind{
+	{"whatsapp_list_groups", "whatsapp.groups_read", "wdg."},
+	{"whatsapp_list_communities", "whatsapp.communities_read", "wdm."},
+	{"whatsapp_list_contacts", "whatsapp.contacts_read", "wdc."},
+}
+
+func operationDirectory(op string) (dirKind, bool) {
+	for _, k := range directoryKinds {
+		if k.op == op {
+			return k, true
+		}
+	}
+	return dirKind{}, false
+}
+func handleDirectory(id string) (dirKind, bool) {
+	for _, k := range directoryKinds {
+		if strings.HasPrefix(id, k.prefix) {
+			return k, true
+		}
+	}
+	return dirKind{}, false
+}
+
+type directoryEntry struct {
+	jid       types.JID
+	label     string
+	community bool
+}
+type directorySource interface {
+	groups(context.Context) ([]directoryEntry, error)
+	contacts(context.Context) (map[types.JID]types.ContactInfo, error)
+	alternate(context.Context, types.JID) (types.JID, error)
+}
+type whatsAppDirectory struct{ client *whatsmeow.Client }
+
+func (w whatsAppDirectory) contacts(ctx context.Context) (map[types.JID]types.ContactInfo, error) {
+	contacts, err := w.client.Store.Contacts.GetAllContacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Prefer one entry when the device already knows both addresses for the
+	// same person. A push name on its own is not evidence of a prior chat.
+	var pns []types.JID
+	for j := range contacts {
+		if j.Server == types.DefaultUserServer {
+			pns = append(pns, j)
+		}
+	}
+	// Bound each SQLite IN query independently of address-book size.
+	for batch := range slices.Chunk(pns, 500) {
+		mapping, err := w.client.Store.LIDs.GetManyLIDsForPNs(ctx, batch)
+		if err != nil {
+			return nil, err
+		}
+		for pn, lid := range mapping {
+			if c, exists := contacts[lid]; exists {
+				if contactLabel(contacts[pn]) == "" {
+					contacts[pn] = c
+				}
+				delete(contacts, lid)
+			}
+		}
+	}
+	return contacts, nil
+}
+func contactLabel(c types.ContactInfo) string {
+	return cmp.Or(strings.TrimSpace(c.FullName), strings.TrimSpace(c.FirstName), strings.TrimSpace(c.BusinessName), strings.TrimSpace(c.PushName))
+}
+func (w whatsAppDirectory) alternate(ctx context.Context, j types.JID) (types.JID, error) {
+	if j.Server == types.DefaultUserServer {
+		return w.client.Store.LIDs.GetLIDForPN(ctx, j)
+	}
+	if j.Server == types.HiddenUserServer {
+		return w.client.Store.LIDs.GetPNForLID(ctx, j)
+	}
+	return types.EmptyJID, nil
+}
+func (w whatsAppDirectory) groups(ctx context.Context) ([]directoryEntry, error) {
+	// GetJoinedGroups persists phone mappings for group participants. Use the same
+	// participating query through the pinned SDK's transport; omit the optional
+	// participant/description requests and read only names and community flags.
+	response, err := w.client.DangerousInternals().SendGroupIQ(ctx, "get", types.GroupServerJID, waBinary.Node{Tag: "participating"})
+	if err != nil {
+		return nil, err
+	}
+	return joinedDirectory(response)
+}
+func joinedDirectory(response *waBinary.Node) ([]directoryEntry, error) {
+	if response == nil {
+		return nil, errors.New("missing joined groups")
+	}
+	groups, ok := response.GetOptionalChildByTag("groups")
+	if !ok {
+		return nil, errors.New("missing joined groups")
+	}
+	result := []directoryEntry{}
+	for _, g := range groups.GetChildren() {
+		if g.Tag != "group" {
+			continue
+		}
+		attrs := g.AttrGetter()
+		id := attrs.OptionalString("id")
+		name := strings.TrimSpace(attrs.OptionalString("subject"))
+		if id == "" || strings.Contains(id, "@") || len(id) > 128 {
+			continue
+		}
+		_, parent := g.GetOptionalChildByTag("parent")
+		if name == "" {
+			name = "Unnamed group"
+			if parent {
+				name = "Unnamed community"
+			}
+		}
+		result = append(result, directoryEntry{types.NewJID(id, types.GroupServer), name, parent})
+	}
+	return result, nil
+}
+
+type directoryItem struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+type directoryPage struct {
+	Items  []directoryItem `json:"items"`
+	Cursor string          `json:"next_cursor,omitempty"`
+}
+
+func directJID(j types.JID) bool {
+	return j.User != "" && (j.Server == types.DefaultUserServer || j.Server == types.HiddenUserServer)
+}
+func (d *whatsappDevice) directoryEntries(ctx context.Context, k dirKind, identity *deviceIdentity) ([]directoryEntry, error) {
+	entries := []directoryEntry{}
+	if k.prefix == "wdc." {
+		contacts, err := d.directory.contacts(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for j, c := range contacts {
+			if !directJID(j) || j.Device != 0 || j == identity.jid || j == identity.lid {
+				continue
+			}
+			name := contactLabel(c)
+			if name != "" {
+				entries = append(entries, directoryEntry{jid: j, label: name})
+			}
+		}
+	} else {
+		all, err := d.directory.groups(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range all {
+			if e.community == (k.prefix == "wdm.") {
+				entries = append(entries, e)
+			}
+		}
+	}
+	return entries, nil
+}
+func (d *whatsappDevice) listDirectory(ctx context.Context, k dirKind, grant string, in opInput) (any, error) {
+	// The contact store is local. A live group query needs a connected socket;
+	// SendGroupIQ returns an error if the session is unavailable.
+	timed, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	scope := d.archive.scope(grant, k.op, in)
+	p, err := d.archive.position(scope, in.Cursor)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := d.directoryEntries(timed, k, d.self.Load())
+	if err != nil {
+		return nil, unavailable
+	}
+	slices.SortFunc(entries, func(a, b directoryEntry) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a.label), strings.ToLower(b.label)), strings.Compare(a.jid.String(), b.jid.String()))
+	})
+	page := directoryPage{Items: []directoryItem{}}
+	i := 0
+	if p.ID != "" {
+		// Resume after the same entry; if it vanished request a fresh first page.
+		for i < len(entries) && d.archive.mac("directory-position", entries[i].jid.String()) != p.ID {
+			i++
+		}
+		if i == len(entries) {
+			return nil, invalid
+		}
+		i++
+	}
+	for ; i < len(entries) && len(page.Items) < in.Limit; i++ {
+		e := entries[i]
+		id, err := d.archive.directoryHandle(grant, k, e.jid)
+		if err != nil {
+			return nil, err
+		}
+		page.Items = append(page.Items, directoryItem{id, bounded(e.label, 192)})
+	}
+	if i < len(entries) {
+		page.Cursor = d.archive.cursor(scope, position{ID: d.archive.mac("directory-position", entries[i-1].jid.String())})
+	}
+	return page, nil
+}
+func (a *archive) directoryCipher() (cipher.AEAD, error) {
+	// Derive a distinct key for authenticated encryption from the existing
+	// per-connection secret. Random nonces prevent correlating grants or pages.
+	key, err := base64.RawURLEncoding.DecodeString(a.mac("directory encryption v1"))
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
+func (a *archive) directoryHandle(grant string, k dirKind, j types.JID) (string, error) {
+	g, err := a.directoryCipher()
+	if err != nil {
+		return "", err
+	}
+	b := binary.BigEndian.AppendUint64(nil, uint64(a.now().Add(time.Hour).Unix()))
+	b = append(b, j.String()...)
+	sealed := g.Seal(nil, nil, b, []byte(a.mac("directory-aad", k.prefix, grant)))
+	return k.prefix + base64.RawURLEncoding.EncodeToString(sealed), nil
+}
+func (a *archive) resolveDirectory(grant string, in *opInput) error {
+	k, ok := handleDirectory(in.Conversation)
+	if !ok {
+		return nil
+	}
+	if k.prefix == "wdm." || in.directoryCap != k.cap {
+		return denied
+	}
+	g, err := a.directoryCipher()
+	if err != nil {
+		return err
+	}
+	sealed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(in.Conversation, k.prefix))
+	if err != nil {
+		return missing
+	}
+	raw, err := g.Open(nil, nil, sealed, []byte(a.mac("directory-aad", k.prefix, grant)))
+	if err != nil || len(raw) < 9 {
+		return missing
+	}
+	j, err := types.ParseJID(string(raw[8:]))
+	if err != nil || j.User == "" || j.Device != 0 || k.prefix == "wdg." && j.Server != types.GroupServer || k.prefix == "wdc." && !directJID(j) {
+		return missing
+	}
+	in.directoryExpired = int64(binary.BigEndian.Uint64(raw[:8])) <= a.now().Unix()
+	in.directoryJID = j.String()
+	in.Conversation = a.threadID(in.directoryJID)
+	return nil
+}
