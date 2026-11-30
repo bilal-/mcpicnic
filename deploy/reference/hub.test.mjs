@@ -781,3 +781,21 @@ test('an explicit all-actions grant discovers registered tools for its own accou
   const sent = await call('whatsapp_send_media',{connection_id:'a1',conversation_id:'chat',media_type:'image',mime_type:'image/png',data_base64:'A'.repeat(110000),idempotency_key:'once'});
   assert.equal(sent.structuredContent.status,'accepted');
 });
+
+test('the read-only shortcut exposes exactly the authorized read tools from the grouped WhatsApp catalog', async (t) => {
+  const s = await setup(t);
+  const client = await s.register();
+  const flow = await s.begin(client);
+  const response = await s.call('/api/consent?request=' + flow.request, { headers: { cookie: flow.cookie } }, alice);
+  const [account] = (await response.json()).accounts;
+  assert.ok(account.capabilities.every(cap => cap.group));
+  assert.equal(new Set(account.capabilities.map(cap => cap.group)).size, 8);
+  const reads = account.read_only_permissions;
+  assert.ok(reads.includes('whatsapp.history_read'));
+  assert.ok(!reads.includes('messaging.send'));
+  const grant = await s.grant(client, alice, [s.pick(account.connection_id, ...reads)]);
+  const listed = (await (await s.rpc(grant.access_token, 'tools/list')).json()).result.tools;
+  assert.ok(listed.every(tool => tool.annotations.readOnlyHint === true));
+  assert.deepEqual(listed.map(tool => tool.name).sort(), ['list_inboxes', ...Object.entries(apps.whatsapp.operations)
+    .filter(([,op]) => op.tool.annotations.readOnlyHint).map(([name]) => name)].sort());
+});

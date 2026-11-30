@@ -91,3 +91,5 @@ Before an implementation is called compatible, exercise these cases with synthet
 
 
 Extended WhatsApp actions have individual contract entries in the account, history, message and feed catalogs. The tool schema registry references those entries through relative JSON Schema references. Clients should resolve those references relative to `contracts/tools.schema.json`. Each entry declares its input and result schemas, exact permissions, effects and consent copy. A call whose provider outcome is uncertain returns `delivery_unknown`; the original action key must be reused. Partial history, receipt, Status, poll and call results must retain their coverage and evidence state through every assistant integration.
+
+An app capability may set a human-readable `group` for the consent picker. Categories apply only to the permissions currently offered for that account and assistant. A read-only shortcut may select the union of read-only operation requirements only when that combination enables no modifying operations. Grants always store individual permission IDs.

@@ -1,3 +1,4 @@
+import { permissionPicker } from './permission-picker.mjs';
 import qrcode from './qrcode.mjs';
 
 const el = (id) => document.getElementById(id);
@@ -132,61 +133,35 @@ async function workspace() {
   await renderAttempt(pending);
 }
 
+let pickers = [];
+function selectedAccounts() {
+  return pickers.map(({ account, picker }) => ({
+    app_id: account.app_id, connection_id: account.connection_id, permissions: picker.selected()
+  })).filter(account => account.permissions.length);
+}
+function updateApproval() {
+  el('approve').disabled = !selectedAccounts().length || pickers.some(({picker}) => picker.missing().length);
+}
+
 async function consent() {
   const data = await api('/api/consent?request=' + oauthRequest);
   show('consent');
   el('consent-title').textContent = 'Share accounts with ' + data.assistant.name;
   const holder = el('choices');
   holder.replaceChildren();
-  for (const account of data.accounts) {
-    const group = document.createElement('fieldset');
-    const permissions = account.capabilities ?? (account.app_id === 'whatsapp' ? data.capabilities : []) ?? [];
-    group.disabled = account.status === 'needs_pairing' || !permissions.length;
-    group.dataset.app = account.app_id;
-    group.dataset.connection = account.connection_id;
-    const title = document.createElement('legend');
-    title.textContent = account.status === 'needs_pairing' ? account.label + ' · Reconnect this account' : account.label;
-    group.append(title);
-    for (const permission of permissions) {
-      const label = document.createElement('label');
-      const input = document.createElement('input');
-      input.type = 'checkbox';
-      input.value = permission.id;
-      label.append(
-        input,
-        document.createTextNode(' ' + permission.label + ' — ' + permission.description + (permission.requires?.length ? ' Also select ' + permission.requires.map(id => permissions.find(cap => cap.id === id).label).join(', ') + '.' : '')),
-      );
-      group.append(label);
-    }
-    if (!group.disabled && permissions.length > 1) {
-      const selectAll = document.createElement('button');
-      selectAll.type = 'button';
-      selectAll.textContent = 'Select all available actions';
-      selectAll.onclick = () => {
-        for (const input of group.querySelectorAll('input')) input.checked = true;
-      };
-      title.after(selectAll);
-    }
-    holder.append(group);
-  }
+  pickers = data.accounts.map(account => {
+    const picker = permissionPicker({ ...account, capabilities: account.capabilities ?? data.capabilities }, updateApproval);
+    holder.append(picker.field);
+    return { account, picker };
+  });
+  updateApproval();
   if (!holder.querySelector('fieldset:not(:disabled)'))
     message('Link a supported account on the home page, then restart authorization in your assistant.');
 }
 
 async function decide(decision) {
-  const connections = [];
-  if (decision === 'allow') {
-    for (const group of el('choices').querySelectorAll('fieldset:not(:disabled)')) {
-      const permissions = [...group.querySelectorAll('input:checked')].map((input) => input.value);
-      if (permissions.length)
-        connections.push({
-          app_id: group.dataset.app,
-          connection_id: group.dataset.connection,
-          permissions,
-        });
-    }
-    if (!connections.length) throw Error('Select at least one account and permission to approve.');
-  }
+  const connections = decision === 'allow' ? selectedAccounts() : [];
+  if (decision === 'allow' && (!connections.length || pickers.some(({picker}) => picker.missing().length))) return;
   const result = await api('/api/consent', 'POST', {
     request: oauthRequest,
     decision,

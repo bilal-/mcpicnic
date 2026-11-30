@@ -8,5 +8,5 @@
   "exports": {
     "./hub": "./hub/index.mjs"
   },
-  "files": ["hub", "contracts", "LICENSE"]
+  "files": ["hub", "contracts", "ui", "LICENSE"]
 }

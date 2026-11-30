@@ -1,5 +1,6 @@
 import { cp, mkdir, copyFile } from 'node:fs/promises';
 await mkdir('dist', { recursive: true });
+await cp('../../ui', 'dist', { recursive: true });
 await cp('assets', 'dist', { recursive: true });
 await copyFile('node_modules/qrcode-generator/dist/qrcode.mjs', 'dist/qrcode.mjs');
 

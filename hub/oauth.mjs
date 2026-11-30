@@ -195,17 +195,24 @@ async function pending(req, db, id) {
 async function consentAccounts(env, subject, assistant, fetcher) {
   const permitted = new Map();
   for (const app of Object.values(apps)) {
-    const requirements = supportedOperations(app, assistant).map(([, operation]) => operation.required);
+    const operations = supportedOperations(app, assistant).map(([, operation]) => operation);
+    const requirements = operations.map(operation => operation.required);
     const offered = app.capabilities.flatMap(capability => {
       const uses = requirements.filter(required => required.includes(capability.id));
       if (!uses.length) return [];
       const requires = uses[0].filter(id => id !== capability.id && uses.every(required => required.includes(id)));
       return [{ ...capability, ...(requires.length && { requires }) }];
     });
-    if (offered.length) permitted.set(app.id, offered);
+    const readOnly = new Set(operations.filter(op => op.tool.annotations?.readOnlyHint === true).flatMap(op => op.required));
+    // A shared permission can enable multiple tools. Offer a preset only when the combination is read-only.
+    const enablesWrites = operations.some(op => op.tool.annotations?.readOnlyHint !== true && op.required.every(id => readOnly.has(id)));
+    if (offered.length) permitted.set(app.id, {
+      capabilities: offered,
+      read_only_permissions: enablesWrites ? [] : offered.filter(cap => readOnly.has(cap.id)).map(cap => cap.id)
+    });
   }
   const accounts = await connections(env, subject, fetcher, [...permitted.keys()]);
-  return accounts.map((account) => ({ ...account, capabilities: permitted.get(account.app_id) }));
+  return accounts.map((account) => ({ ...account, ...permitted.get(account.app_id) }));
 }
 function selected(picks, accounts) {
   if (!Array.isArray(picks) || !picks.length || picks.length > 48) return null;
