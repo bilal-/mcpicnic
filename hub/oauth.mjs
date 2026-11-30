@@ -1,4 +1,4 @@
-import { assistants, apps, capabilities, publicAssistant } from './catalog.mjs';
+import { assistants, apps, supportedOperations, publicAssistant } from './catalog.mjs';
 import { connections } from './adapters.mjs';
 import {
   challenge,
@@ -192,7 +192,20 @@ async function pending(req, db, id) {
     new URL(req.url).origin + '/mcp'
   ).first();
 }
-function selected(picks, accounts, assistant) {
+async function consentAccounts(env, subject, assistant, fetcher) {
+  const permitted = new Map();
+  for (const app of Object.values(apps)) {
+    const ids = new Set(supportedOperations(app, assistant).flatMap(([, operation]) => operation.required));
+    if (ids.size)
+      permitted.set(
+        app.id,
+        app.capabilities.filter((capability) => ids.has(capability.id))
+      );
+  }
+  const accounts = await connections(env, subject, fetcher, [...permitted.keys()]);
+  return accounts.map((account) => ({ ...account, capabilities: permitted.get(account.app_id) }));
+}
+function selected(picks, accounts) {
   if (!Array.isArray(picks) || !picks.length || picks.length > 48) return null;
   const result = [],
     seen = new Set();
@@ -207,14 +220,10 @@ function selected(picks, accounts, assistant) {
       seen.has(key) ||
       !Array.isArray(pick.permissions) ||
       !pick.permissions.length ||
-      pick.permissions.length > capabilities.length
+      pick.permissions.length > account.capabilities.length
     )
       return null;
-    const allowed = new Set(
-      Object.entries(apps[account.app_id].operations)
-        .filter(([name]) => assistant.operations.includes(name))
-        .flatMap(([, value]) => value.required)
-    );
+    const allowed = new Set(account.capabilities.map((capability) => capability.id));
     if (
       pick.permissions.some((id) => !allowed.has(id)) ||
       new Set(pick.permissions).size !== pick.permissions.length
@@ -240,11 +249,12 @@ async function consent(req, env, account, fetcher) {
       now()
     ).run();
     if (!claimed.meta.changes) return json({}, 404);
-    return json({
-      assistant: publicAssistant(row.assistant_id),
-      accounts: await connections(env, account.google_subject, fetcher),
-      capabilities
-    });
+    const accounts = await consentAccounts(env, account.google_subject, assistants[row.assistant_id], fetcher);
+    // An older UI renders this list on every row. Only offer capabilities applicable to every account.
+    const capabilities = (accounts[0]?.capabilities ?? []).filter((capability) =>
+      accounts.every((account) => account.capabilities.some((entry) => entry.id === capability.id))
+    );
+    return json({ assistant: publicAssistant(row.assistant_id), accounts, capabilities });
   }
   if (req.method !== 'POST') return empty(405, { Allow: 'GET, POST' });
   if (!sameOrigin(req)) return json({}, 403);
@@ -264,8 +274,8 @@ async function consent(req, env, account, fetcher) {
       : json({}, 404);
   }
   if (input.decision !== 'allow') return json({}, 400);
-  const accounts = await connections(env, account.google_subject, fetcher);
-  const choices = selected(input.connections, accounts, assistants[row.assistant_id]);
+  const accounts = await consentAccounts(env, account.google_subject, assistants[row.assistant_id], fetcher);
+  const choices = selected(input.connections, accounts);
   if (!choices) return json({}, 400);
   const grant = randomToken(),
     code = randomToken(),

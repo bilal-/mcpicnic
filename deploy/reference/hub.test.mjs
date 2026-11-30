@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { handleHub, forgetConnection } from '../../hub/index.mjs';
+import { assistants, apps } from '../../hub/catalog.mjs';
+import { providers } from '../../hub/adapters.mjs';
 import { challenge, hash, randomToken } from '../../hub/common.mjs';
 
 const origin = 'https://hub.example.org';
@@ -62,10 +64,10 @@ async function setup(t) {
   const call = (path, init, account) => handleHub(new Request(new URL(path, origin), init), env, account, adapter);
   const post = (path, body, headers = {}, account) =>
     call(path, { method: 'POST', headers: { ...jsonHeaders, ...headers }, body: JSON.stringify(body) }, account);
-  const register = async (method = 'none') => {
+  const register = async (method = 'none', redirectUri = callback) => {
     const r = await post('/oauth/register', {
       client_name: 'Untrusted name',
-      redirect_uris: [callback],
+      redirect_uris: [redirectUri],
       token_endpoint_auth_method: method
     });
     assert.equal(r.status, 201);
@@ -79,7 +81,7 @@ async function setup(t) {
       resource,
       scope: 'mcp',
       client_id: client.client_id,
-      redirect_uri: callback,
+      redirect_uri: client.redirect_uris[0],
       code_challenge_method: 'S256',
       code_challenge: await challenge(verifier),
       state
@@ -105,12 +107,12 @@ async function setup(t) {
     const r = await consent(flow, user, picks);
     assert.equal(r.status, 200);
     const redirect = new URL((await r.json()).redirect);
-    assert.equal(redirect.origin + redirect.pathname, callback);
+    assert.equal(redirect.origin + redirect.pathname, client.redirect_uris[0]);
     assert.equal(redirect.searchParams.get('state'), flow.state);
     return {
       grant_type: 'authorization_code',
       code: redirect.searchParams.get('code'),
-      redirect_uri: callback,
+      redirect_uri: client.redirect_uris[0],
       resource,
       code_verifier: flow.verifier
     };
@@ -343,5 +345,121 @@ test('expired and revoked invites lose access; denial and stale browser approval
     (await s.exchange(client, { grant_type: 'refresh_token', refresh_token: token.refresh_token, resource }))
       .status,
     400
+  );
+});
+
+// Install two fixtures into this test process only. Neither adapter nor assistant is configured in a deployment.
+test('consent, grant enforcement and routing intersect each app with each assistant', async (t) => {
+  const notesCallback = 'https://editor.example.org/callback';
+  assistants.editor = {
+    id: 'editor',
+    name: 'Test editor',
+    operations: ['list_threads', 'edit_note'],
+    redirectUris: [notesCallback]
+  };
+  const thread = apps.whatsapp.operations.list_threads;
+  const editTool = {
+    name: 'edit_note',
+    description: 'Edit a synthetic note',
+    inputSchema: {
+      type: 'object',
+      required: ['connection_id'],
+      properties: { connection_id: { type: 'string' } },
+      additionalProperties: false
+    },
+    outputSchema: {
+      type: 'object',
+      required: ['status'],
+      properties: { status: { const: 'updated' } },
+      additionalProperties: false
+    }
+  };
+  apps.notes = {
+    id: 'notes',
+    capabilities: [
+      ...apps.whatsapp.capabilities.filter((cap) => cap.id === 'messaging.read'),
+      ...['notes.edit', 'notes.publish', 'notes.delete'].map((id) => ({ id, label: id, description: id }))
+    ],
+    operations: {
+      list_threads: thread,
+      edit_note: { required: ['notes.edit', 'notes.publish'], tool: editTool },
+      delete_note: { required: ['notes.delete'], tool: { ...editTool, name: 'delete_note' } }
+    }
+  };
+  const notesCalls = [];
+  providers.notes = {
+    configured: () => true,
+    request: async (_env, subject, path, _fetcher, grant, body) => {
+      assert.equal(subject, alice.google_subject);
+      if (path === '/v1/connections')
+        return Response.json({ connections: [{ connection_id: 'a1', label: 'Notes', status: 'ready' }] });
+      notesCalls.push({ path, grant, body });
+      if (path.endsWith('/list_threads')) return Response.json({ threads: [], history_coverage: 'partial' });
+      return Response.json({ status: 'updated' });
+    }
+  };
+  t.after(() => {
+    delete assistants.editor;
+    delete apps.notes;
+    delete providers.notes;
+  });
+  const s = await setup(t);
+  const consentView = async (client) => {
+    const flow = await s.begin(client);
+    const r = await s.call('/api/consent?request=' + flow.request, { headers: { cookie: flow.cookie } }, alice);
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    return {
+      flow,
+      common: body.capabilities.map((cap) => cap.id),
+      map: Object.fromEntries(
+        body.accounts.map((row) => [row.app_id + ':' + row.connection_id, row.capabilities.map((cap) => cap.id)])
+      )
+    };
+  };
+  const claude = await s.register();
+  const first = await consentView(claude);
+  assert.deepEqual(first.map['whatsapp:a1'], ['messaging.read', 'messaging.send']);
+  assert.deepEqual(first.map['notes:a1'], ['messaging.read']);
+  assert.deepEqual(first.common, ['messaging.read']);
+  const editor = await s.register('none', notesCallback);
+  const view = await consentView(editor);
+  assert.deepEqual(view.map['whatsapp:a1'], ['messaging.read']);
+  assert.deepEqual(view.map['notes:a1'], ['messaging.read', 'notes.edit', 'notes.publish']);
+  assert.deepEqual(view.common, ['messaging.read']);
+  for (const invalid of [
+    { app_id: 'notes', connection_id: 'a1', permissions: ['messaging.send'] },
+    { app_id: 'notes', connection_id: 'a1', permissions: ['notes.delete'] },
+    { app_id: 'whatsapp', connection_id: 'a1', permissions: ['notes.publish'] },
+    { app_id: 'whatsapp', connection_id: 'a1', permissions: ['messaging.send'] }
+  ])
+    assert.equal((await s.consent(view.flow, alice, [invalid])).status, 400);
+  const fields = await s.ask(editor, view.flow, alice, [
+    { app_id: 'whatsapp', connection_id: 'a1', permissions: ['messaging.read'] },
+    { app_id: 'notes', connection_id: 'a1', permissions: ['messaging.read', 'notes.edit', 'notes.publish'] }
+  ]);
+  const issued = await s.exchange(editor, fields);
+  const token = (await issued.json()).access_token;
+  const call = async (name, args) =>
+    (await (await s.rpc(token, 'tools/call', { name, arguments: args })).json()).result;
+  const listed = (await call('list_inboxes', {})).structuredContent.inboxes;
+  assert.deepEqual(Object.fromEntries(listed.map((row) => [row.adapter_id, row.connection_id])), {
+    notes: 'notes:a1',
+    whatsapp: 'a1'
+  });
+  assert.equal(
+    JSON.parse((await call('edit_note', { connection_id: 'a1' })).content[0].text).code,
+    'access_denied'
+  );
+  assert.equal((await call('list_threads', { connection_id: 'a1' })).structuredContent.threads.length, 1);
+  assert.equal((await call('list_threads', { connection_id: 'notes:a1' })).structuredContent.threads.length, 0);
+  assert.equal((await call('edit_note', { connection_id: 'notes:a1' })).structuredContent.status, 'updated');
+  assert.deepEqual(
+    s.calls.map((op) => op.connection),
+    ['a1']
+  );
+  assert.deepEqual(
+    notesCalls.map((op) => op.path),
+    ['/v1/connections/a1/operations/list_threads', '/v1/connections/a1/operations/edit_note']
   );
 });

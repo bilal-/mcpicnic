@@ -6,7 +6,7 @@ import schemas from '../contracts/tools.schema.json' with { type: 'json' };
 export const assistants = {
   [claude.id]: { ...claude, redirectUris: ['https://claude.ai/api/mcp/auth_callback'] }
 };
-export const capabilities = Object.entries(whatsapp.capabilities).map(([id, details]) => ({ id, ...details }));
+
 const descriptions = {
   list_inboxes: [
     'List connected messaging accounts',
@@ -55,7 +55,7 @@ export const discoveryTool = tool('list_inboxes', true);
 export const apps = {
   [whatsapp.id]: {
     id: whatsapp.id,
-    capabilities,
+    capabilities: Object.entries(whatsapp.capabilities).map(([id, details]) => ({ id, ...details })),
     operations: Object.fromEntries(
       Object.entries(whatsapp.operations).map(([name, required]) => [
         name,
@@ -67,4 +67,15 @@ export const apps = {
 export function publicAssistant(id) {
   const { name } = assistants[id];
   return { id, name };
+}
+
+export function supportedOperations(app, assistant) {
+  if (!app || !assistant) return [];
+  const declared = new Set(app.capabilities.map((capability) => capability.id));
+  return Object.entries(app.operations).filter(
+    ([name, operation]) =>
+      assistant.operations.includes(name) &&
+      operation.required.length &&
+      operation.required.every((id) => declared.has(id))
+  );
 }

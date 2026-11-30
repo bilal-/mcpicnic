@@ -1,4 +1,4 @@
-import { apps, assistants, discoveryTool } from './catalog.mjs';
+import { apps, assistants, discoveryTool, supportedOperations } from './catalog.mjs';
 import { connections, execute, failure, matches, success } from './adapters.mjs';
 import { empty, hash, json, now, query, readBody, validToken } from './common.mjs';
 
@@ -67,6 +67,11 @@ function metadataError(req, call) {
     }
   }
 }
+// WhatsApp IDs predate additional providers. Raw provider IDs cannot contain a colon.
+function mcpConnectionId(account) {
+  return account.app_id === 'whatsapp' ? account.connection_id : account.app_id + ':' + account.connection_id;
+}
+
 async function grantRows(env, grant, fetcher) {
   const { results } = await query(
     env.AUTH,
@@ -84,10 +89,8 @@ async function grantRows(env, grant, fetcher) {
     const app = apps[row.app_id];
     if (!account || !app || account.status === 'needs_pairing') return [];
     const permissions = JSON.parse(row.permissions);
-    const operations = Object.entries(app.operations).filter(
-      ([name, op]) =>
-        assistants[grant.assistant_id].operations.includes(name) &&
-        op.required.every((id) => permissions.includes(id))
+    const operations = supportedOperations(app, assistants[grant.assistant_id]).filter(([, operation]) =>
+      operation.required.every((id) => permissions.includes(id))
     );
     return operations.length
       ? [
@@ -126,7 +129,7 @@ async function toolRequest(call, req, env, grant, fetcher) {
       call.id,
       success({
         inboxes: rows.map((row) => ({
-          connection_id: row.connection_id,
+          connection_id: mcpConnectionId(row),
           adapter_id: row.app_id,
           label: row.label,
           permissions: row.permissions
@@ -135,7 +138,7 @@ async function toolRequest(call, req, env, grant, fetcher) {
     );
   }
   const candidates = rows.filter(
-    (item) => item.connection_id === args?.connection_id && item.operations.has(params.name)
+    (item) => mcpConnectionId(item) === args?.connection_id && item.operations.has(params.name)
   );
   const row = candidates.length === 1 ? candidates[0] : null;
   if (!row) return rpcResult(call.id, failure('access_denied'));

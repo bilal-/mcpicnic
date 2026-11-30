@@ -22,7 +22,7 @@ async function whatsappRequest(env, subject, path, fetcher, grant, body) {
     signal: AbortSignal.timeout(25000)
   });
 }
-const providers = {
+export const providers = {
   whatsapp: {
     configured: (env) => Boolean(env.WHATSAPP_ADAPTER_ORIGIN && env.WHATSAPP_ADAPTER_TOKEN),
     request: whatsappRequest
@@ -122,7 +122,7 @@ export async function execute(env, grant, row, name, args, fetcher) {
   const mutating = name === 'send_message';
   try {
     const { connection_id, ...body } = args;
-    const path = '/v1/connections/' + encodeURIComponent(connection_id) + '/operations/' + name;
+    const path = '/v1/connections/' + encodeURIComponent(row.connection_id) + '/operations/' + name;
     const response = await providers[row.app_id].request(env, grant.subject, path, fetcher, grant.id, body);
     const value = JSON.parse(await readBody(response, 4 * 1024 * 1024, 'application/json'));
     if (!response.ok) {
