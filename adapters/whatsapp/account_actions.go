@@ -194,8 +194,9 @@ type accountItem struct {
 	Timestamp string `json:"timestamp,omitempty"`
 }
 type accountPage struct {
-	Items  []accountItem `json:"items"`
-	Cursor string        `json:"next_cursor,omitempty"`
+	LinkedAccountRole string        `json:"linked_account_role,omitempty"`
+	Items             []accountItem `json:"items"`
+	Cursor            string        `json:"next_cursor,omitempty"`
 }
 type accountChangeResult struct {
 	Status   string `json:"status"`
@@ -464,7 +465,44 @@ func savedAccountResult(raw string) (accountChangeResult, error) {
 }
 
 // WhatsApp rejected the request. Its IQ status alone does not identify a role or a pairing failure.
-var providerForbidden = &opError{"provider_forbidden", "WhatsApp refused this action for the linked account or target.", http.StatusForbidden}
+var providerForbidden = &opError{Code: "provider_forbidden", Message: "WhatsApp refused this action for the linked account or target.", status: http.StatusForbidden}
+
+// The pinned SDK assigns specific meanings to the canonical invite-link errors.
+// The community and join-request methods return bare IQ errors with no role data.
+// Only normalized, bounded reasons leave the adapter.
+func groupReadError(err error) *opError {
+	var iq *whatsmeow.IQError
+	result := *providerForbidden
+	switch {
+	case errors.Is(err, whatsmeow.ErrGroupInviteLinkUnauthorized):
+		result.ProviderReason = "invite_permission"
+	case errors.Is(err, whatsmeow.ErrNotInGroup):
+		result.ProviderReason = "not_participating"
+	case errors.As(err, &iq):
+		switch iq.Code {
+		case 401:
+			result.ProviderReason = "not_authorized"
+		case 403:
+			result.ProviderReason = "forbidden"
+		case 400:
+			result.ProviderReason = "bad_request"
+		case 405:
+			result.ProviderReason = "not_allowed"
+		case 406:
+			result.ProviderReason = "not_acceptable"
+		default:
+			return accountProviderError(err)
+		}
+		if iq.Code != 401 && iq.Code != 403 {
+			result.Code = "provider_request_rejected"
+			result.Message = "WhatsApp rejected this group query."
+			result.status = http.StatusBadGateway
+		}
+	default:
+		return accountProviderError(err)
+	}
+	return &result
+}
 
 func accountProviderError(err error) *opError {
 	var typed *opError

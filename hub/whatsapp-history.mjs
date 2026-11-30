@@ -74,6 +74,8 @@ export async function readWithHistory(name, args, callRecent, callPhone, groupsA
     : 'This lookup used the account-wide snapshot.');
   if (page.request_scope === 'none') guidance.push('No phone request is associated with this result.');
   if (page.send_status === 'acknowledged' && page.sync_state !== 'received') guidance.push('WhatsApp acknowledged the request at its server. This acknowledgement does not confirm a reply from the phone.');
+  if (name === 'read_thread' && page.anchor_status === 'unavailable')
+    guidance.push('MCPicnic looked for an eligible WhatsApp message in this chat to start an earlier-history request and found none. Knowing the contact or group ID alone is insufficient.');
   if (page.send_status === 'unconfirmed') guidance.push('MCPicnic could not confirm that WhatsApp accepted the request.');
   if (page.send_status === 'sending') guidance.push('The adapter is still submitting the request.');
 

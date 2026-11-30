@@ -196,16 +196,6 @@ func (a *archive) scope(grant, op string, in opInput) string {
 	return a.mac("scope", grant, op, in.Query, in.Conversation)
 }
 
-// indexedHistoryAnchor reads only the native reference required by the phone.
-// Rows predating native-key storage, expired texts and deleted texts cannot anchor a request.
-func (a *archive) indexedHistoryAnchor(ctx context.Context, chat, alternate string) (*types.MessageInfo, error) {
-	refs, err := a.indexedHistoryReferences(ctx, chat, alternate, 1)
-	if err != nil || len(refs) == 0 {
-		return nil, err
-	}
-	return &refs[0], nil
-}
-
 // Read native keys only. Targeted metadata can use the nearest later key in
 // this bounded, authorized index because WhatsApp pages before its anchor.
 func (a *archive) indexedHistoryReferences(ctx context.Context, chat, alternate string, limit int) ([]types.MessageInfo, error) {

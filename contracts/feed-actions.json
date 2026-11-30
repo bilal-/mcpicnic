@@ -74,6 +74,9 @@
         "coverage": {
           "const": "partial"
         },
+        "observation_ends_at": { "type": "string", "format": "date-time", "description": "End of this temporary watch in UTC." },
+        "request_started_at": { "type": "string", "format": "date-time", "description": "Start of the same snapshot attempt across repeated checks." },
+        "response_deadline": { "type": "string", "format": "date-time", "description": "When a pending attempt times out. A late reply can still arrive before the observation ends." },
         "snapshot_note": { "type": "string" },
         "snapshot_state": {
           "enum": [
@@ -242,6 +245,9 @@
         "coverage": {
           "const": "partial"
         },
+        "observation_ends_at": { "type": "string", "format": "date-time", "description": "End of this temporary watch in UTC." },
+        "request_started_at": { "type": "string", "format": "date-time", "description": "Start of the same snapshot attempt across repeated checks." },
+        "response_deadline": { "type": "string", "format": "date-time", "description": "When a pending attempt times out. A late reply can still arrive before the observation ends." },
         "snapshot_note": { "type": "string" },
         "snapshot_state": {
           "enum": [
@@ -436,6 +442,9 @@
         "coverage": {
           "const": "partial"
         },
+        "observation_ends_at": { "type": "string", "format": "date-time", "description": "End of this temporary watch in UTC." },
+        "request_started_at": { "type": "string", "format": "date-time", "description": "Start of the same snapshot attempt across repeated checks." },
+        "response_deadline": { "type": "string", "format": "date-time", "description": "When a pending attempt times out. A late reply can still arrive before the observation ends." },
         "snapshot_note": { "type": "string" },
         "snapshot_state": {
           "enum": [
@@ -533,6 +542,9 @@
         "coverage": {
           "const": "partial"
         },
+        "observation_ends_at": { "type": "string", "format": "date-time", "description": "End of this temporary watch in UTC." },
+        "request_started_at": { "type": "string", "format": "date-time", "description": "Start of the same snapshot attempt across repeated checks." },
+        "response_deadline": { "type": "string", "format": "date-time", "description": "When a pending attempt times out. A late reply can still arrive before the observation ends." },
         "snapshot_note": { "type": "string" },
         "snapshot_state": {
           "enum": [

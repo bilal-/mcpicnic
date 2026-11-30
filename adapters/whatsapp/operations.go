@@ -13,27 +13,30 @@ import (
 )
 
 type opError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	status  int
+	Code           string `json:"code"`
+	Message        string `json:"message"`
+	ProviderReason string `json:"provider_reason,omitempty"`
+	status         int
 }
 
 func (e *opError) Error() string { return e.Code }
 
 var (
-	invalid      = &opError{"invalid_input", "Check the operation input.", 400}
-	missing      = &opError{"not_found", "The requested item is unavailable.", 404}
-	unavailable  = &opError{"temporarily_unavailable", "This inbox is temporarily unavailable.", 503}
-	needsPairing = &opError{"needs_pairing", "Link this inbox again.", 409}
-	conflicting  = &opError{"conflict", "This send key was used with different input.", 409}
-	uncertain    = &opError{"delivery_unknown", "The send may have reached WhatsApp. Reuse the same key to check its status.", 409}
+	invalid      = &opError{Code: "invalid_input", Message: "Check the operation input.", status: 400}
+	missing      = &opError{Code: "not_found", Message: "The requested item is unavailable.", status: 404}
+	unavailable  = &opError{Code: "temporarily_unavailable", Message: "This inbox is temporarily unavailable.", status: 503}
+	needsPairing = &opError{Code: "needs_pairing", Message: "Link this inbox again.", status: 409}
+	conflicting  = &opError{Code: "conflict", Message: "This send key was used with different input.", status: 409}
+	uncertain    = &opError{Code: "delivery_unknown", Message: "The send may have reached WhatsApp. Reuse the same key to check its status.", status: 409}
 )
 
-var denied = &opError{"access_denied", "A valid grant for this operation is required.", 403}
+var denied = &opError{Code: "access_denied", Message: "A valid grant for this operation is required.", status: 403}
 
 type opInput struct {
-	historyProbe string
-	historyWait  time.Duration
+	shareRichRefs bool
+	anchorStatus  string
+	historyProbe  string
+	historyWait   time.Duration
 	actionInput
 	accountActionInput
 	feedInput
@@ -221,7 +224,7 @@ func (m *manager) execute(ctx context.Context, owner, id, grant, op string, in o
 func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
 	grant := r.Header.Get("X-MCPicnic-Grant")
 	if strings.TrimSpace(grant) == "" || len(grant) > 256 || len(r.Header.Values("X-MCPicnic-Grant")) != 1 {
-		e := &opError{"access_denied", "A valid grant is required.", 403}
+		e := &opError{Code: "access_denied", Message: "A valid grant is required.", status: 403}
 		writeJSON(w, e.status, e)
 		return
 	}
@@ -237,6 +240,18 @@ func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
 			err = denied
 		} else {
 			in.shareReadIDs = true
+		}
+	}
+	if values := r.Header.Values("X-MCPicnic-Rich-Read"); len(values) > 0 {
+		switch op {
+		case "whatsapp_read_history", "whatsapp_request_older_history", "whatsapp_history_details", "whatsapp_request_history_items", "get_message_receipt":
+			if len(values) == 1 && values[0] == "1" {
+				in.shareRichRefs = true
+			} else {
+				err = denied
+			}
+		default:
+			err = denied
 		}
 	}
 	if values := r.Header.Values("X-MCPicnic-History-Status"); len(values) > 0 {

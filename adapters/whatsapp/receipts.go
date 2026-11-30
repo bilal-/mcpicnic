@@ -84,9 +84,47 @@ func receiptAudience(jid string) string {
 	}
 }
 
+// Only identifiers and the remaining lifetime leave an active rich-item window.
+type receiptSource struct {
+	chat  types.JID
+	until time.Time
+}
+
+func (d *whatsappDevice) richReceiptSource(grant, thread, alt, id string) receiptSource {
+	state := &d.actions
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	now := d.archive.now()
+	state.prune(now)
+	for scope, w := range state.windows {
+		if scope.grant != grant || (scope.chat != thread && scope.chat != alt &&
+			(w.alternate.IsEmpty() || d.archive.threadID(w.alternate.String()) != thread)) {
+			continue
+		}
+		r := w.records[id]
+		if r == nil || !r.info.IsFromMe {
+			continue
+		}
+		j := d.chatJID(r.info.Chat)
+		if !w.matchesJID(j) || d.archive.messageID(j.String(), r.info.ID) != id {
+			continue
+		}
+		until := r.expires
+		if w.expires.Before(until) {
+			until = w.expires
+		}
+		return receiptSource{j, until}
+	}
+	return receiptSource{}
+}
+
 // A lookup subscribes only the specified, known outgoing message. No participant
 // identity, raw provider ID or message text is retained in the watch.
 func (a *archive) messageReceipt(ctx context.Context, grant, thread, id string) (receiptEvidence, error) {
+	return a.messageReceiptWithSource(ctx, grant, thread, id, receiptSource{})
+}
+
+func (a *archive) messageReceiptWithSource(ctx context.Context, grant, thread, id string, rich receiptSource) (receiptEvidence, error) {
 	out := receiptEvidence{State: "unknown", Audience: "unknown", RecipientScope: "unknown", Coverage: "partial"}
 	now := a.now()
 	tx, err := a.db.BeginTx(ctx, nil)
@@ -106,14 +144,18 @@ func (a *archive) messageReceipt(ctx context.Context, grant, thread, id string) 
 	} else if errors.Is(err, sql.ErrNoRows) {
 		var jid string
 		err = tx.QueryRowContext(ctx, "SELECT jid,ts FROM messages WHERE id=? AND thread=? AND outgoing=1 AND ts>=?", id, thread, now.Add(-historyAge).UnixMilli()).Scan(&jid, &sourceTime)
-		if errors.Is(err, sql.ErrNoRows) {
+		switch {
+		case err == nil:
+			out.Audience = receiptAudience(jid)
+			sourceExpiry = time.UnixMilli(sourceTime).Add(historyAge)
+		case !errors.Is(err, sql.ErrNoRows):
+			return out, err
+		case !rich.chat.IsEmpty() && rich.until.After(now) && a.threadID(rich.chat.String()) == thread:
+			out.Audience = receiptAudience(rich.chat.String())
+			sourceExpiry = rich.until
+		default:
 			return out, nil
 		}
-		if err != nil {
-			return out, err
-		}
-		out.Audience = receiptAudience(jid)
-		sourceExpiry = time.UnixMilli(sourceTime).Add(historyAge)
 	} else {
 		return out, err
 	}

@@ -224,6 +224,10 @@
         "next_cursor": {
           "$ref": "tools.schema.json#/$defs/Id"
         },
+        "anchor_status": {
+          "enum": ["used", "unavailable"],
+          "description": "On a targeted read, whether MCPicnic used an eligible native WhatsApp message from that chat to request earlier history, or looked for one and found none."
+        },
         "request_scope": {
           "enum": [
             "chat",

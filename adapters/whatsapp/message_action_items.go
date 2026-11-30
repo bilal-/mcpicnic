@@ -69,11 +69,12 @@ type actionRecord struct {
 }
 type actionScope struct{ grant, chat string }
 type actionWindow struct {
-	alternate types.JID
-	observe   bool
-	jid       types.JID
-	expires   time.Time
-	records   map[string]*actionRecord
+	watchingSince time.Time
+	alternate     types.JID
+	observe       bool
+	jid           types.JID
+	expires       time.Time
+	records       map[string]*actionRecord
 }
 type messageActionState struct {
 	mu         sync.Mutex
@@ -137,7 +138,10 @@ func (d *whatsappDevice) openActionWindow(grant string, jid types.JID, observe b
 		w.alternate = alternate
 	}
 	w.expires = now.Add(actionTTL)
-	w.observe = w.observe || observe
+	if observe && !w.observe {
+		w.observe = true
+		w.watchingSince = now
+	}
 	if s.timer == nil {
 		generation := s.generation
 		var expire func()
@@ -170,10 +174,12 @@ func (d *whatsappDevice) actionWindowJID(scope actionScope) (types.JID, bool) {
 }
 func (d *whatsappDevice) actionItems(scope actionScope, limit int, starredOnly ...bool) map[string]any {
 	items := []actionItem{}
+	var watchingSince time.Time
 	s := &d.actions
 	s.mu.Lock()
 	s.prune(d.archive.now())
 	if w := s.windows[scope]; w != nil {
+		watchingSince = w.watchingSince
 		for _, r := range w.records {
 			item := r.summary
 			if item.Kind == "event" {
@@ -212,7 +218,11 @@ func (d *whatsappDevice) actionItems(scope actionScope, limit int, starredOnly .
 	if len(items) > limit {
 		items = items[:limit]
 	}
-	return map[string]any{"conversation_id": scope.chat, "coverage": "partial", "items": items}
+	page := map[string]any{"conversation_id": scope.chat, "coverage": "partial", "items": items}
+	if !watchingSince.IsZero() {
+		page["watching_since"] = watchingSince.UTC().Format(time.RFC3339Nano)
+	}
+	return page
 }
 func (d *whatsappDevice) findActionRecord(grant, chat, id string) (*actionRecord, error) {
 	s := &d.actions
@@ -239,6 +249,15 @@ func (d *whatsappDevice) findActionRecord(grant, chat, id string) (*actionRecord
 	return d.indexedActionRecord(ctx, chat, id)
 }
 func pollOf(m *waE2E.Message) *waE2E.PollCreationMessage {
+	if poll := directPoll(m); poll != nil {
+		return poll
+	}
+	// v4 is a FutureProofMessage. Only accept a direct poll inside it,
+	// without traversing view-once, ephemeral or other content wrappers.
+	return directPoll(m.GetPollCreationMessageV4().GetMessage())
+}
+
+func directPoll(m *waE2E.Message) *waE2E.PollCreationMessage {
 	for _, p := range []*waE2E.PollCreationMessage{m.GetPollCreationMessage(), m.GetPollCreationMessageV2(), m.GetPollCreationMessageV3(), m.GetPollCreationMessageV5(), m.GetPollCreationMessageV6()} {
 		if p != nil {
 			return p
@@ -367,7 +386,7 @@ func (d *whatsappDevice) actionRecordFor(e *events.Message) (*actionRecord, bool
 		r.expires = d.archive.now().Add(10 * time.Minute)
 	}
 	r.forwardScore = ctx.GetForwardingScore()
-	if ctx.GetExpiration() != 0 || ctx.GetEphemeralSettingTimestamp() != 0 {
+	if ctx.GetExpiration() != 0 || (ctx.GetEphemeralSettingTimestamp() != 0 && !d.ownExplicitTimerOff(e, ctx)) {
 		return nil, false
 	}
 	r.summary.Text = bounded(r.summary.Text, 4096)

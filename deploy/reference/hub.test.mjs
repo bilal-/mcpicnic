@@ -59,7 +59,7 @@ async function setup(t, respond) {
       args,
       directoryCapability: headers.get('X-MCPicnic-Directory-Capability'),
       historyWait: headers.get('X-MCPicnic-History-Wait'),
-      messageRead: headers.get('X-MCPicnic-Message-Read')
+      messageRead: headers.get('X-MCPicnic-Message-Read'), richRead: headers.get('X-MCPicnic-Rich-Read')
     });
     const custom = await respond?.(name, args, connection);
     if (custom) return custom;
@@ -1075,4 +1075,71 @@ test('indexed chat supplement is discarded when recent-message access changes du
   })).json()).result;
   assert.equal(reply.structuredContent, undefined);
   assert.equal(JSON.parse(reply.content[0].text).code, 'access_denied');
+});
+
+test('group reads expose only bounded provider reasons without speculating about the member role', async t => {
+  const cases = [
+    ['whatsapp_list_community_members', 'provider_forbidden', 'forbidden', /403/],
+    ['whatsapp_list_join_requests', 'provider_request_rejected', 'not_allowed', /405/],
+    ['whatsapp_get_group_invite', 'provider_forbidden', 'invite_permission', /invite link/],
+    ['whatsapp_get_group_invite', 'provider_forbidden', 'not_participating', /not participating/],
+    ['whatsapp_get_group_invite', 'provider_forbidden', 'private provider text', null],
+    ['whatsapp_list_group_members', 'provider_forbidden', 'invite_permission', null]
+  ];
+  let refusal;
+  const s = await setup(t, () => Response.json(refusal, {status: 403}));
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...apps.whatsapp.capabilities.map(cap => cap.id))]);
+  for (const [name, code, reason, message] of cases) {
+    refusal = {code, provider_reason: reason, message: 'private provider text'};
+    const result = (await (await s.rpc(grant.access_token, 'tools/call', {name, arguments:{connection_id:'a1',target_id:'fixture'}})).json()).result;
+    assert.equal(result.isError,true);
+    assert.doesNotMatch(result.content[0].text,/private provider text/);
+    const detail = JSON.parse(result.content[0].text);
+    assert.equal(detail.code,code);
+    assert.equal(detail.provider_reason,message ? reason : undefined);
+    if (message) assert.match(detail.message,message);
+  }
+});
+
+test('partial WhatsApp reads guide the assistant using the actual watch and anchor state', async t => {
+  const s = await setup(t, name => {
+    if (name === 'whatsapp_list_message_items')
+      return Response.json({conversation_id:'chat',items:[],coverage:'partial'});
+    if (name === 'whatsapp_fetch_call_snapshot')
+      return Response.json({items:[], coverage:'partial', snapshot_state:'requested', request_started_at:'2026-11-30T17:50:00Z', response_deadline:'2026-11-30T17:51:30Z', observation_ends_at:'2026-11-30T18:00:00Z'});
+    if (name === 'whatsapp_read_history')
+      return Response.json({messages:[],history_coverage:'partial',sync_state:'pending',request_scope:'account',anchor_status:'unavailable'});
+  });
+  const grant = await s.grant(await s.register(), alice, [
+    s.pick('a1', ...apps.whatsapp.capabilities.map(cap => cap.id)),
+    s.pick('a2','messaging.read','whatsapp.message_items_read')
+  ]);
+  const call = async (name,args) => (await (await s.rpc(grant.access_token,'tools/call',{
+    name, arguments:{connection_id:'a1',...args}
+  })).json()).result.structuredContent;
+  const note = (await call('whatsapp_list_message_items',{conversation_id:'chat'})).observation_note;
+  assert.match(note, /whatsapp_request_history_items/);
+  assert.match(note, /Text search does not search poll objects/);
+  const recentOnly = await call('whatsapp_list_message_items',{connection_id:'a2',conversation_id:'chat'});
+  assert.doesNotMatch(recentOnly.observation_note, /whatsapp_request_history_items/);
+  const feed = await call('whatsapp_fetch_call_snapshot',{});
+  assert.match(feed.snapshot_note, /17:50:00Z.*17:51:30Z/);
+  const history = await call('read_thread',{conversation_id:'chat',cursor:'phone:'});
+  assert.match(history.history_note, /found none/);
+});
+
+test('rich references require current rich-item and message access on the selected account', async t => {
+  const s = await setup(t, name => name === 'get_message_receipt' ? Response.json({code:'not_found'}, {status:404}) : undefined);
+  const grant = await s.grant(await s.register(), alice, [
+    s.pick('a1','whatsapp.receipts_read','whatsapp.message_items_read','messaging.read'),
+    s.pick('a2','whatsapp.receipts_read','messaging.read')
+  ]);
+  const check = async (id, expected) => {
+    await s.rpc(grant.access_token, 'tools/call', {name:'get_message_receipt',arguments:{connection_id:id,conversation_id:'chat',message_id:'poll'}});
+    assert.equal(s.calls.at(-1).richRead, expected);
+  };
+  await check('a1','1');
+  await check('a2',null);
+  await s.db.prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?').bind(JSON.stringify(['whatsapp.receipts_read','whatsapp.message_items_read']), 'a1').run();
+  await check('a1',null);
 });

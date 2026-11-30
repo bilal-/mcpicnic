@@ -124,7 +124,7 @@ func (d *whatsappDevice) acceptPairHistoryLocked(p *pairingHistoryOffers, s *his
 	if d.historical.pairOffers != p || d.historical.sessions[s.grant] != s || s.expired || !now.Before(s.expires) || !now.Before(p.until) {
 		return
 	}
-	d.mergeHistory(s, blob, "")
+	d.mergeHistory(s, blob, "", "")
 	if !s.expired {
 		s.state = "received"
 		d.acceptSnapshotFeedSections(feeds, blob)

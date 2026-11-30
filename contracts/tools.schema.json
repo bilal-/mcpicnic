@@ -218,8 +218,9 @@
     "ErrorResult": {
       "type": "object", "additionalProperties": false, "required": ["code", "message"],
       "properties": {
-        "code": { "enum": ["invalid_input", "access_denied", "provider_forbidden", "not_found", "unsupported", "needs_pairing", "temporarily_unavailable", "conflict", "delivery_unknown"] },
-        "message": { "type": "string", "minLength": 1 }
+        "code": { "enum": ["invalid_input", "access_denied", "provider_forbidden", "provider_request_rejected", "not_found", "unsupported", "needs_pairing", "temporarily_unavailable", "conflict", "delivery_unknown"] },
+        "message": { "type": "string", "minLength": 1 },
+        "provider_reason": { "enum": ["invite_permission", "not_participating", "not_authorized", "forbidden", "bad_request", "not_allowed", "not_acceptable"] }
       }
     },
     "whatsapp_list_community_groups_input": {"$ref": "account-actions.json#/whatsapp_list_community_groups/input"},

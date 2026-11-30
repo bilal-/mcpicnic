@@ -62,7 +62,21 @@ func (d *whatsappDevice) executeMessageAction(ctx context.Context, grant, op str
 		if err != nil {
 			return nil, err
 		}
-		return d.actionItems(scope, in.Limit, in.StarredOnly), nil
+		page := d.actionItems(scope, in.Limit, in.StarredOnly)
+		if directJID(j) {
+			seconds, known, err := d.directChatTimer(ctx, j)
+			if err == nil {
+				switch {
+				case !known:
+					page["outgoing_retention"] = "requires_timer_evidence"
+				case seconds > 0:
+					page["outgoing_retention"] = "excluded_by_timer"
+				default:
+					page["outgoing_retention"] = "eligible_if_non_disappearing"
+				}
+			}
+		}
+		return page, nil
 	case "whatsapp_poll_results":
 		rec, err := d.findActionRecord(grant, cid, in.MessageID)
 		if err != nil {

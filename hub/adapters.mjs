@@ -1,6 +1,11 @@
 import { hash, readBody, validConnection } from './common.mjs';
 import { apps } from './catalog.mjs';
 
+export const richReferenceReads = new Set([
+  'whatsapp_read_history', 'whatsapp_request_older_history', 'whatsapp_history_details',
+  'whatsapp_request_history_items', 'get_message_receipt'
+]);
+
 // New provider implementations register here. The HTTP origin and credentials are deployment configuration.
 async function whatsappRequest(env, subject, path, fetcher, grant, body, access = {}) {
   const upstream = new URL(env.WHATSAPP_ADAPTER_ORIGIN);
@@ -18,6 +23,8 @@ async function whatsappRequest(env, subject, path, fetcher, grant, body, access 
     (operation === 'whatsapp_history_details' && body?.conversation_id))) headers['X-MCPicnic-History-Wait'] = '1';
   if (['whatsapp_read_history','whatsapp_search_history','whatsapp_list_history_chats'].includes(operation))
     headers['X-MCPicnic-History-Status'] = '1';
+  if (access.richRead && richReferenceReads.has(operation))
+    headers['X-MCPicnic-Rich-Read'] = '1';
   if (access.messageRead && ['whatsapp_list_observed_pins', 'whatsapp_read_history', 'whatsapp_request_older_history', 'whatsapp_history_details'].includes(operation))
     headers['X-MCPicnic-Message-Read'] = '1';
   if (body) headers['Content-Type'] = 'application/json';
@@ -67,6 +74,7 @@ export async function connections(env, subject, fetcher, appIds = Object.keys(pr
 const errorMessages = {
   invalid_input: 'Check the account and tool arguments.',
   access_denied: 'Access to this action is unavailable.',
+  provider_request_rejected: 'WhatsApp rejected the query for this target. The reply does not establish your role or whether the request format caused the rejection.',
   provider_forbidden: 'WhatsApp refused this operation for the linked account or target. MCPicnic allowed the tool call. The refusal alone does not identify the cause.',
   not_found: 'The requested item is unavailable.',
   unsupported: 'This action is unavailable.',
@@ -79,6 +87,20 @@ export const failure = (code) => ({
   isError: true,
   content: [{ type: 'text', text: JSON.stringify({ code, message: errorMessages[code] }) }]
 });
+const groupReadReasons = {
+  provider_forbidden: {
+    invite_permission: 'WhatsApp denied permission to get this invite link. It did not report your group role.',
+    not_participating: 'The WhatsApp client reports the linked account is not participating in this group.',
+    not_authorized: 'WhatsApp returned 401 for this group query. The response does not identify your role.',
+    forbidden: 'WhatsApp returned 403 for this group query. The response does not identify your role.'
+  },
+  provider_request_rejected: {
+    bad_request: 'WhatsApp returned 400 for this group query. The request or target may be unsupported.',
+    not_allowed: 'WhatsApp returned 405 for this group query. The operation was not allowed for this target. The response does not identify your role.',
+    not_acceptable: 'WhatsApp returned 406 for this group query. The request was rejected as unacceptable.'
+  }
+};
+
 export const success = (data) => ({
   structuredContent: data,
   content: [{ type: 'text', text: JSON.stringify(data) }]
@@ -189,6 +211,15 @@ export async function execute(env, grant, row, name, args, fetcher, access) {
         : mutating
           ? 'delivery_unknown'
           : 'temporarily_unavailable';
+      if (row.app_id === 'whatsapp' && ['whatsapp_list_community_members', 'whatsapp_list_join_requests', 'whatsapp_get_group_invite'].includes(name)
+          && Object.hasOwn(groupReadReasons, code) && typeof value.provider_reason === 'string'
+          && Object.hasOwn(groupReadReasons[code], value.provider_reason)) {
+        const reason = value.provider_reason;
+        const roleHint = row.operations.has('whatsapp_list_group_members')
+          ? ' You can separately check linked_account_role with whatsapp_list_group_members on this same target.'
+          : '';
+        return { isError: true, content: [{ type: 'text', text: JSON.stringify({code, provider_reason: reason, message: groupReadReasons[code][reason] + roleHint}) }] };
+      }
       return failure(code);
     }
     // Only the hub can attach a recent-index page after checking both permissions.
@@ -205,6 +236,12 @@ export async function execute(env, grant, row, name, args, fetcher, access) {
       const historyNote = phoneHistory + ' ' + (name === 'list_threads' && !args.cursor ? note + ' ' + whatsappDirectoryNote(row) : note);
       return success({ ...value, history_note: historyNote });
     }
+    if (row.app_id === 'whatsapp' && name === 'whatsapp_list_message_items' && !value.items.length) {
+      const history = row.operations.has('whatsapp_request_history_items')
+        ? 'For an earlier poll or attachment, use whatsapp_request_history_items for this chat, then list its items again.'
+        : 'Retrieving earlier rich items also requires phone history access for this account.';
+      return success({ ...value, observation_note: 'No matching rich items are available in this chat’s temporary watch. A poll sent before the watch opened can be missing. Text search does not search poll objects. ' + history });
+    }
     const listTool = row.app_id === 'whatsapp' && feedLists.get(name);
     if (listTool) {
       const status = listTool === 'whatsapp_list_statuses';
@@ -215,7 +252,10 @@ export async function execute(env, grant, row, name, args, fetcher, access) {
         timed_out: 'The snapshot response window elapsed without a matching bundle. The cause is unknown. Repeating the fetch cannot establish that the account has no records.',
         failed: 'MCPicnic could not complete the request or process a bundle. Earlier records remain unknown.'
       };
-      return success({ ...value, snapshot_note: notes[value.snapshot_state] + ' The items are the available observations for this session. Historical coverage is partial.' });
+      const timing = value.snapshot_state === 'requested' && value.request_started_at && value.response_deadline
+        ? ' This attempt started at ' + value.request_started_at + ' and times out at ' + value.response_deadline + '.'
+        : '';
+      return success({ ...value, snapshot_note: notes[value.snapshot_state] + timing + ' The items are the available observations for this session. Historical coverage is partial.' });
     }
     if (['whatsapp_download_media', 'whatsapp_download_status_media'].includes(name) && value.data_base64) {
       const kind = value.mime_type.split('/')[0];

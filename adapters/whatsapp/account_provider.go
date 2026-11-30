@@ -51,11 +51,12 @@ func (d *whatsappDevice) readAccountVia(ctx context.Context, c accountReader, gr
 	timed, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	var entries []accountEntry
+	var linkedRole string
 	switch op {
 	case "whatsapp_list_community_members":
 		people, err := c.GetLinkedGroupsParticipants(timed, target.jid)
 		if err != nil {
-			return accountPage{}, accountProviderError(err)
+			return accountPage{}, groupReadError(err)
 		}
 		seen := make(map[types.JID]bool)
 		for _, item := range people {
@@ -84,7 +85,7 @@ func (d *whatsappDevice) readAccountVia(ctx context.Context, c accountReader, gr
 	case "whatsapp_get_group_invite":
 		link, err := c.GetGroupInviteLink(timed, target.jid, false)
 		if err != nil {
-			return accountPage{}, accountProviderError(err)
+			return accountPage{}, groupReadError(err)
 		}
 		if !strings.HasPrefix(link, "https://chat.whatsapp.com/") {
 			return accountPage{}, unavailable
@@ -93,7 +94,7 @@ func (d *whatsappDevice) readAccountVia(ctx context.Context, c accountReader, gr
 	case "whatsapp_list_join_requests":
 		requests, err := c.GetGroupRequestParticipants(timed, target.jid)
 		if err != nil {
-			return accountPage{}, accountProviderError(err)
+			return accountPage{}, groupReadError(err)
 		}
 		for _, r := range requests {
 			j := r.JID.ToNonAD()
@@ -110,6 +111,7 @@ func (d *whatsappDevice) readAccountVia(ctx context.Context, c accountReader, gr
 		if group == nil || group.JID != target.jid {
 			return accountPage{}, unavailable
 		}
+		self := d.self.Load()
 		for _, m := range group.Participants {
 			j := m.JID.ToNonAD()
 			if !directJID(j) {
@@ -120,6 +122,15 @@ func (d *whatsappDevice) readAccountVia(ctx context.Context, c accountReader, gr
 				role = "Super admin"
 			} else if m.IsAdmin {
 				role = "Admin"
+			}
+			if self != nil && m.Error == 0 {
+				for _, id := range [...]types.JID{j, m.PhoneNumber.ToNonAD(), m.LID.ToNonAD()} {
+					if !id.IsEmpty() && (id == self.jid || id == self.lid) {
+						linkedRole = role
+						role += " (linked account)"
+						break
+					}
+				}
 			}
 			label := m.DisplayName
 			if label == "" {
@@ -183,11 +194,18 @@ func (d *whatsappDevice) readAccountVia(ctx context.Context, c accountReader, gr
 		if in.Cursor != "" {
 			return accountPage{}, invalid
 		}
-		return observeAccountPresence(timed, c, target.jid)
+		var alternate types.JID
+		if d.directory != nil {
+			// An unavailable local mapping still permits an exact-address observation.
+			alternate, _ = d.knownAlternate(timed, target.jid)
+		}
+		return observeAccountPresence(timed, c, target.jid, alternate)
 	default:
 		return accountPage{}, missing
 	}
-	return d.archive.accountPage(grant, scope, p, entries, in.Limit)
+	page, err := d.archive.accountPage(grant, scope, p, entries, in.Limit)
+	page.LinkedAccountRole = linkedRole
+	return page, err
 }
 
 func (d *whatsappDevice) contactName(ctx context.Context, j types.JID, fallback, grant string) string {
@@ -241,13 +259,17 @@ func (d *whatsappDevice) readChannel(ctx context.Context, c accountReader, grant
 
 // No presence history is kept. Only the requested contact can satisfy the
 // short, synchronous subscription. The client's own online state is untouched.
-func observeAccountPresence(ctx context.Context, c accountReader, j types.JID) (accountPage, error) {
+func observeAccountPresence(ctx context.Context, c accountReader, j, alternate types.JID) (accountPage, error) {
+	matchesContact := func(address types.JID) bool {
+		id := address.ToNonAD()
+		return !id.IsEmpty() && (id == j || id == alternate)
+	}
 	result := make(chan accountItem, 1)
 	handler := c.AddEventHandler(func(event any) {
 		var item accountItem
 		switch e := event.(type) {
 		case *events.Presence:
-			if e == nil || e.From.ToNonAD() != j {
+			if e == nil || !matchesContact(e.From) {
 				return
 			}
 			item = accountItem{ID: "presence", Label: "Online"}
@@ -258,7 +280,7 @@ func observeAccountPresence(ctx context.Context, c accountReader, j types.JID) (
 				}
 			}
 		case *events.ChatPresence:
-			if e == nil || e.Chat.ToNonAD() != j || e.Sender.ToNonAD() != j {
+			if e == nil || e.IsGroup || e.IsFromMe || !matchesContact(e.Chat) || !matchesContact(e.Sender) {
 				return
 			}
 			item = accountItem{ID: "typing", Label: string(e.State), Detail: string(e.Media)}

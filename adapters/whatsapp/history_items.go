@@ -28,7 +28,11 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 		return nil, err
 	}
 	var anchor *types.MessageInfo
+	// This operation already requires the rich-item permission on its own.
+	in.shareRichRefs = true
 	if in.MessageID != "" {
+		// Resolve the watch’s verified PN/LID pair for the returned envelope.
+		d.observedHistoryReferences(grant, &in, 0)
 		item, err := d.findActionRecord(grant, scope.chat, in.MessageID)
 		if err != nil {
 			return nil, err
@@ -37,7 +41,10 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 	} else {
 		// This operation requires both recent-message and phone-history access.
 		// A known chat can use the same on-demand transport as an ordinary history read.
-		anchor, err = d.archive.indexedHistoryAnchor(ctx, scope.chat, in.directoryAltID)
+		refs, err := d.recentHistoryReferences(ctx, grant, &in, 1)
+		if len(refs) > 0 {
+			anchor = &refs[0]
+		}
 		if err != nil {
 			return nil, unavailable
 		}
@@ -100,8 +107,8 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 		if h.sessions[grant] != s || !d.archive.now().Before(s.expires) {
 			return
 		}
-		d.mergeHistory(s, snapshot, scope.chat)
-		d.consumeHistoryActionItems(grant, j, s, snapshot)
+		d.mergeHistory(s, snapshot, scope.chat, in.directoryAltID)
+		d.consumeHistoryActionItems(grant, j, s, snapshot, in.directoryAltID)
 		if !s.expired {
 			state.state = "received"
 		}
@@ -138,15 +145,15 @@ func (d *whatsappDevice) richHistoryResult(ctx context.Context, s *historySessio
 
 // Only this history request passes earlier provider messages to rich tools.
 // Both the grant and chat must match an open, explicitly authorized window.
-func (d *whatsappDevice) consumeHistoryActionItems(grant string, j types.JID, s *historySession, blob *waHistorySync.HistorySync) {
+func (d *whatsappDevice) consumeHistoryActionItems(grant string, j types.JID, s *historySession, blob *waHistorySync.HistorySync, verifiedAlternate string) {
 	chat := j.String()
 	cid := d.archive.threadID(chat)
-	if s.expired || s.blockedChats[cid] {
+	if s.expired || s.blockedChats[cid] || s.blockedChats[verifiedAlternate] {
 		return
 	}
 	for _, c := range blob.GetConversations() {
 		native, err := types.ParseJID(c.GetID())
-		if err != nil || (native != j && historyConversationAlternate(c, native) != j) || c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetIsParentGroup() {
+		if err != nil || (!matchesHistoryChat(cid, verifiedAlternate, d.archive.threadID(native.String()), "") && historyConversationAlternate(c, native) != j) || s.blockedChats[d.archive.threadID(native.String())] || c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetIsParentGroup() {
 			continue
 		}
 		// Process removals first, including chunks where a deletion record

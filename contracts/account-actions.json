@@ -240,7 +240,7 @@
   },
   "whatsapp_list_group_members": {
     "title": "List WhatsApp group members",
-    "description": "Open a group ID to list the participants and their roles. Use member IDs for administration. WhatsApp may hide participant names.",
+    "description": "Open a group ID to list the participants and their roles. Use member IDs for administration. If WhatsApp identifies the linked account in the roster, linked_account_role gives its role even when its row falls on a later page. An omitted role is unknown. WhatsApp may hide participant names.",
     "capabilities": {
       "whatsapp.members_read": "Read group participants and roles"
     },
@@ -282,6 +282,9 @@
         "items"
       ],
       "properties": {
+        "linked_account_role": {
+          "enum": ["Member", "Admin", "Super admin"]
+        },
         "items": {
           "type": "array",
           "maxItems": 100,

@@ -202,7 +202,7 @@ func TestAccountDirectoriesAndChannelPagination(t *testing.T) {
 
 func TestAccountPresenceIgnoresUnrelatedEvents(t *testing.T) {
 	fixture := &testAccountSource{person: types.NewJID("888", types.HiddenUserServer)}
-	page, err := observeAccountPresence(t.Context(), fixture, fixture.person)
+	page, err := observeAccountPresence(t.Context(), fixture, fixture.person, types.EmptyJID)
 	if err != nil || len(page.Items) != 1 || page.Items[0].Label != "Online" || fixture.presence != nil {
 		t.Fatal(page, err)
 	}
@@ -368,12 +368,13 @@ func TestMembershipAndInviteReadsDistinguishProviderRefusal(t *testing.T) {
 	f := &groupAccessFixture{testAccountSource: testAccountSource{person: types.NewJID("101", types.HiddenUserServer)}}
 	group := types.NewJID("303", types.GroupServer)
 	for _, tc := range []struct {
-		op, kind string
-		refusal  error
+		op, kind     string
+		refusal      error
+		code, reason string
 	}{
-		{"whatsapp_list_community_members", "wdm.", &whatsmeow.IQError{Code: 403, Text: "different-server-reason"}},
-		{"whatsapp_list_join_requests", "wdg.", whatsmeow.ErrIQNotAllowed},
-		{"whatsapp_get_group_invite", "wdg.", whatsmeow.ErrGroupInviteLinkUnauthorized},
+		{"whatsapp_list_community_members", "wdm.", &whatsmeow.IQError{Code: 403, Text: "different-server-reason"}, "provider_forbidden", "forbidden"},
+		{"whatsapp_list_join_requests", "wdg.", whatsmeow.ErrIQNotAllowed, "provider_request_rejected", "not_allowed"},
+		{"whatsapp_get_group_invite", "wdg.", whatsmeow.ErrGroupInviteLinkUnauthorized, "provider_forbidden", "invite_permission"},
 	} {
 		t.Run(tc.op, func(t *testing.T) {
 			handle, err := d.archive.accountHandle("g", accountRef{jid: group, kind: tc.kind})
@@ -391,7 +392,8 @@ func TestMembershipAndInviteReadsDistinguishProviderRefusal(t *testing.T) {
 			}
 			f.fail = tc.refusal
 			_, err = d.readAccountVia(t.Context(), f, "g", tc.op, opInput{Limit: 25}, target)
-			if err != providerForbidden || providerForbidden.Code != "provider_forbidden" {
+			var detail *opError
+			if !errors.As(err, &detail) || detail.Code != tc.code || detail.ProviderReason != tc.reason {
 				t.Fatalf("provider refusal: %v", err)
 			}
 			if _, err = d.accountTarget(t.Context(), "another-grant", handle, targetKinds(tc.op, "")); err != missing {
@@ -438,6 +440,107 @@ func TestPresenceWriteReportsSubmission(t *testing.T) {
 		out, err := d.changeAccountVia(t.Context(), f, "g", "whatsapp_set_presence", opInput{accountActionInput: accountActionInput{Action: tc.action}}, accountRef{jid: j}, accountRef{})
 		if err != nil || out.Status != "submitted" || f.global != tc.global || f.chat != tc.chat || f.media != tc.media || (tc.chat != "" && f.target != j) {
 			t.Fatalf("%s: %+v %+v %v", tc.action, out, f, err)
+		}
+	}
+}
+
+func TestGroupReadErrorOnlyExposesBoundedProviderEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		err          error
+		code, reason string
+	}{
+		{whatsmeow.ErrNotLoggedIn, "needs_pairing", ""},
+		{whatsmeow.ErrGroupNotFound, "not_found", ""},
+		{whatsmeow.ErrNotInGroup, "provider_forbidden", "not_participating"},
+		{whatsmeow.ErrIQNotAuthorized, "provider_forbidden", "not_authorized"},
+		{whatsmeow.ErrIQForbidden, "provider_forbidden", "forbidden"},
+		{whatsmeow.ErrIQBadRequest, "provider_request_rejected", "bad_request"},
+		{whatsmeow.ErrIQNotAllowed, "provider_request_rejected", "not_allowed"},
+		{whatsmeow.ErrIQNotAcceptable, "provider_request_rejected", "not_acceptable"},
+		{&whatsmeow.IQError{Code: 403, Text: "private JID"}, "provider_forbidden", "forbidden"},
+		{errors.New("private JID"), "temporarily_unavailable", ""},
+	} {
+		got := groupReadError(tc.err)
+		body, err := json.Marshal(got)
+		if err != nil || got.Code != tc.code || got.ProviderReason != tc.reason || strings.Contains(string(body), "private JID") {
+			t.Fatalf("response = %s, marshal error = %v", body, err)
+		}
+	}
+}
+
+type selfRoleRoster struct {
+	testAccountSource
+	participants []types.GroupParticipant
+}
+
+func (f *selfRoleRoster) GetGroupInfo(_ context.Context, jid types.JID) (*types.GroupInfo, error) {
+	return &types.GroupInfo{JID: jid, Participants: f.participants}, nil
+}
+
+func TestRosterReturnsKnownLinkedRoleAcrossPages(t *testing.T) {
+	d, _ := directoryFixture(t)
+	d.setIdentity(types.NewJID("411", types.DefaultUserServer), types.NewJID("412", types.HiddenUserServer))
+	self := d.self.Load()
+	group := accountRef{jid: types.NewJID("1234", types.GroupServer), kind: "wdg."}
+	foreign := types.NewJID("333", types.DefaultUserServer)
+	for _, tc := range []struct {
+		name, want string
+		person     types.GroupParticipant
+	}{
+		{"direct JID", "Admin", types.GroupParticipant{JID: self.jid, IsAdmin: true}},
+		{"alternate PN", "Super admin", types.GroupParticipant{JID: types.NewJID("234", types.HiddenUserServer), PhoneNumber: self.jid, IsSuperAdmin: true}},
+		{"alternate LID", "Member", types.GroupParticipant{JID: types.NewJID("235", types.DefaultUserServer), LID: self.lid}},
+		{"unmatched", "", types.GroupParticipant{JID: types.NewJID("236", types.DefaultUserServer), IsAdmin: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.person.DisplayName = "Z Fixture"
+			f := &selfRoleRoster{participants: []types.GroupParticipant{{JID: foreign, DisplayName: "A Fixture", IsAdmin: true}, tc.person}}
+			page, err := d.readAccountVia(t.Context(), f, "grant", "whatsapp_list_group_members", opInput{Limit: 1}, group)
+			if err != nil || page.LinkedAccountRole != tc.want || len(page.Items) != 1 || page.Items[0].Detail != "Admin" || page.Cursor == "" {
+				t.Fatal(page, err)
+			}
+			next, err := d.readAccountVia(t.Context(), f, "grant", "whatsapp_list_group_members", opInput{Limit: 1, Cursor: page.Cursor}, group)
+			if err != nil || next.LinkedAccountRole != tc.want || len(next.Items) != 1 || strings.HasSuffix(next.Items[0].Detail, "(linked account)") != (tc.want != "") {
+				t.Fatal(next, err)
+			}
+		})
+	}
+}
+
+type aliasPresenceSource struct {
+	testAccountSource
+	send func(types.JID)
+}
+
+func (f *aliasPresenceSource) SubscribePresence(_ context.Context, j types.JID) error {
+	f.send(j)
+	return nil
+}
+
+func TestPresenceMatchesOnlyVerifiedContactAliases(t *testing.T) {
+	d, dir := directoryFixture(t)
+	unrelated := types.NewJID("453", types.HiddenUserServer)
+	for _, typing := range []bool{false, true} {
+		f := &aliasPresenceSource{}
+		f.send = func(subscribed types.JID) {
+			if subscribed != dir.pn {
+				t.Fatalf("wrong subscription address: %v", subscribed)
+			}
+			f.presence(&events.Presence{From: unrelated, Unavailable: true})
+			f.presence(&events.ChatPresence{MessageSource: types.MessageSource{Chat: dir.pn, Sender: unrelated}, State: types.ChatPresencePaused})
+			if typing {
+				f.presence(&events.ChatPresence{MessageSource: types.MessageSource{Chat: dir.pn, Sender: dir.lid}, State: types.ChatPresenceComposing})
+			} else {
+				f.presence(&events.Presence{From: dir.lid})
+			}
+		}
+		page, err := d.readAccountVia(t.Context(), f, "g", "whatsapp_get_presence", opInput{Limit: 10}, accountRef{jid: dir.pn, kind: "wdc."})
+		want := "Online"
+		if typing {
+			want = string(types.ChatPresenceComposing)
+		}
+		if err != nil || len(page.Items) != 1 || page.Items[0].Label != want || f.presence != nil {
+			t.Fatal(page, err)
 		}
 	}
 }

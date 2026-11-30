@@ -75,9 +75,12 @@ type feedItem struct {
 	raw     string
 }
 type feedPage struct {
-	Items    []feedItem `json:"items"`
-	Coverage string     `json:"coverage"`
-	Snapshot string     `json:"snapshot_state"`
+	Items             []feedItem `json:"items"`
+	Coverage          string     `json:"coverage"`
+	Snapshot          string     `json:"snapshot_state"`
+	RequestStartedAt  *time.Time `json:"request_started_at,omitempty"`
+	ResponseDeadline  *time.Time `json:"response_deadline,omitempty"`
+	ObservationEndsAt time.Time  `json:"observation_ends_at"`
 }
 type feedScope struct{ grant, op string }
 type feedSession struct {
@@ -280,7 +283,7 @@ func (d *whatsappDevice) observeFeed(event any) {
 					// A deletion may lack a unique call ID. Invalidate this temporary
 					// view so an in-flight old snapshot cannot restore the entry.
 					delete(f.sessions, k)
-				} else if row, ok := d.callLogRow(k, e.GetCallLogAction().GetCallLogRecord(), now); ok && !row.Time.Before(s.started) {
+				} else if row, ok := d.callLogRow(k, e.GetCallLogAction().GetCallLogRecord(), now); ok && (!row.Time.Before(s.started) || s.historyToken != nil) {
 					s.put(row)
 				}
 				continue
@@ -396,9 +399,6 @@ func (d *whatsappDevice) readFeed(ctx context.Context, k feedScope, fetchSnapsho
 		s = &feedSession{started: now, until: now.Add(feedTTL), state: "not_requested", items: make(map[string]feedItem), removed: make(map[string]bool)}
 		f.sessions[k] = s
 	}
-	if s.state == "requested" && now.Sub(s.attempt) >= historyResponseWindow {
-		s.state = "timed_out"
-	}
 	if fetchSnapshot && s.historyToken == nil {
 		s.historyToken = new(byte)
 	}
@@ -438,7 +438,19 @@ func (d *whatsappDevice) readFeed(ctx context.Context, k feedScope, fetchSnapsho
 	if f.sessions[k] != s {
 		return feedPage{}, unavailable
 	}
-	out := feedPage{Coverage: "partial", Snapshot: s.state, Items: []feedItem{}}
+	out := feedPage{Coverage: "partial", Snapshot: s.state, Items: []feedItem{}, ObservationEndsAt: s.until.UTC()}
+	if !s.attempt.IsZero() {
+		started := s.attempt.UTC()
+		deadline := started.Add(historyResponseWindow)
+		if deadline.After(s.until) {
+			deadline = s.until.UTC()
+		}
+		out.RequestStartedAt, out.ResponseDeadline = &started, &deadline
+		if s.state == "requested" && !d.archive.now().Before(deadline) {
+			s.state = "timed_out"
+			out.Snapshot = s.state
+		}
+	}
 	for _, item := range s.items {
 		out.Items = append(out.Items, item)
 	}

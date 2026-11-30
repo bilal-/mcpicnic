@@ -55,13 +55,28 @@ func (d *whatsappDevice) observeLiveTimer(ctx context.Context, e *events.Message
 		_ = d.rememberChatTimer(ctx, e.Info.Chat, p.GetEphemeralExpiration(), at)
 		return
 	}
-	// Ordinary text/media can establish a positive timer. An omitted
+	// A timestamped, explicit expiration can establish an updated timer. An omitted
 	// expiration on an individual message cannot establish its absence.
 	c := actionPayloadContext(e.Message)
-	if c != nil && c.GetExpiration() > 0 && c.EphemeralSettingTimestamp != nil {
+	if c != nil && c.Expiration != nil && c.EphemeralSettingTimestamp != nil && (c.GetExpiration() > 0 || d.ownExplicitTimerOff(e, c)) {
 		_ = d.rememberChatTimer(ctx, e.Info.Chat, c.GetExpiration(), time.Unix(c.GetEphemeralSettingTimestamp(), 0))
 	}
 }
+
+// Only our own live device can supply an explicit zero in an ordinary
+// message context. Incoming senders cannot clear the account's timer policy.
+func (d *whatsappDevice) ownExplicitTimerOff(e *events.Message, c *waE2E.ContextInfo) bool {
+	if c == nil || c.Expiration == nil || c.GetExpiration() != 0 || c.GetEphemeralSettingTimestamp() <= 0 ||
+		len(c.GetEphemeralSharedSecret()) != 0 || c.GetDisappearingMode() != nil ||
+		e.SourceWebMsg != nil || !e.Info.IsFromMe || e.IsEphemeral || e.IsViewOnce || e.IsViewOnceV2 ||
+		e.IsViewOnceV2Extension || e.IsBotInvoke || e.IsGroupMentioned || e.IsSpoiler || e.IsEdit {
+		return false
+	}
+	self := d.self.Load()
+	sender := e.Info.Sender.ToNonAD()
+	return self != nil && !sender.IsEmpty() && (sender == self.jid || sender == self.lid)
+}
+
 func actionPayloadContext(m *waE2E.Message) *waE2E.ContextInfo {
 	for _, v := range []proto.Message{m.GetExtendedTextMessage(), m.GetImageMessage(), m.GetVideoMessage(), m.GetDocumentMessage(), m.GetAudioMessage(), m.GetStickerMessage(), m.GetContactMessage(), m.GetLocationMessage(), m.GetEventMessage(), pollOf(m)} {
 		if c := contentContext(v); c != nil {

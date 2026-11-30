@@ -43,6 +43,18 @@
           "minLength": 1,
           "maxLength": 512
         },
+        "watching_since": {
+          "type": "string",
+          "description": "UTC start of this grant’s current live rich-item watch in this chat. Historical items may predate it."
+        },
+        "outgoing_retention": {
+          "enum": ["requires_timer_evidence", "excluded_by_timer", "eligible_if_non_disappearing"],
+          "description": "Current eligibility for outgoing direct-chat content. An unknown stored timer requires affirmative timer-off evidence, which a live device message may itself supply. A known active timer excludes outgoing content, and protected messages are always excluded."
+        },
+        "observation_note": {
+          "type": "string",
+          "description": "Explains a partial or empty rich-item list and the available historical lookup."
+        },
         "coverage": {
           "type": "string",
           "enum": [

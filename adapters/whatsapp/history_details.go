@@ -77,13 +77,16 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 		return nil, invalid
 	}
 	var indexed []types.MessageInfo
-	if in.Conversation != "" && in.shareReadIDs && in.Cursor == "" {
+	if in.Conversation != "" && in.shareReadIDs {
 		var err error
 		limit := 1
 		if in.MessageID != "" {
 			limit = historyCount
 		}
-		indexed, err = d.archive.indexedHistoryReferences(ctx, in.Conversation, in.directoryAltID, limit)
+		if in.Cursor != "" {
+			limit = 0
+		}
+		indexed, err = d.recentHistoryReferences(ctx, grant, &in, limit)
 		if err != nil {
 			return nil, unavailable
 		}
@@ -170,11 +173,11 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 			if h.sessions[grant] != s || !d.archive.now().Before(s.expires) {
 				return
 			}
-			d.mergeHistory(s, snapshot, key.chat)
+			d.mergeHistory(s, snapshot, key.chat, in.directoryAltID)
 			if s.expired {
 				return
 			}
-			d.mergeHistoryDetails(s, grant, snapshot, key)
+			d.mergeHistoryDetails(s, grant, snapshot, key, in.directoryAltID)
 			req.state = "received"
 			req.observed = d.archive.now().UTC().Format(time.RFC3339Nano)
 			if key == account && s.seq == 0 {
@@ -328,8 +331,11 @@ func (d *whatsappDevice) detailMessageID(s *historySession, chat, id string, nat
 	return id
 }
 
-func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, blob *waHistorySync.HistorySync, scope historyDetailScope) {
+func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, blob *waHistorySync.HistorySync, scope historyDetailScope, verifiedAlternate string) {
 	onlyChat := scope.chat
+	if onlyChat != "" && (s.blockedChats[onlyChat] || s.blockedChats[verifiedAlternate]) {
+		return
+	}
 	meta := s.details
 	now := d.archive.now()
 	// Provider push names are display labels, not authentication or identity.
@@ -348,7 +354,7 @@ func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, bl
 		j = d.chatJID(j)
 		cid := d.archive.threadID(j.String())
 		alt := historyConversationAlternate(c, j)
-		if onlyChat != "" && cid != onlyChat && (alt.IsEmpty() || d.archive.threadID(alt.String()) != onlyChat) {
+		if !matchesHistoryChat(onlyChat, verifiedAlternate, cid, d.archive.threadID(alt.String())) {
 			continue
 		}
 		chat, ok := s.chats[cid]

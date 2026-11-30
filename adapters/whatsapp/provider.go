@@ -77,6 +77,9 @@ func openDevice(ctx context.Context, dir string) (device, error) {
 	go func() { defer close(d.maintenanceDone); history.maintain(maintenanceCtx) }()
 	d.paired.Store(session.ID != nil)
 	client.AddEventHandler(func(event any) {
+		if msg, ok := event.(*events.Message); ok {
+			event = d.routeDeviceSentMessage(msg)
+		}
 		d.observeHistory(ctx, event)
 		d.observeActionEvent(ctx, event)
 		d.observeFeed(event)

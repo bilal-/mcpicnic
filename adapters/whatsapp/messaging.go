@@ -66,11 +66,21 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 		}
 	}
 	if op == "get_message_receipt" {
+		// First honor already verified send or text evidence under the supplied
+		// chat and its authorized directory alternate, even if a shorter-lived
+		// rich window holds a reference to the same outgoing message.
 		result, err := d.archive.messageReceipt(ctx, grant, in.Conversation, in.MessageID)
-		if err != nil || in.directoryAltID == "" || result.Audience != "unknown" {
+		if err == nil && result.Audience == "unknown" && in.directoryAltID != "" {
+			result, err = d.archive.messageReceipt(ctx, grant, in.directoryAltID, in.MessageID)
+		}
+		if err != nil || result.Audience != "unknown" || !in.shareRichRefs {
 			return result, err
 		}
-		return d.archive.messageReceipt(ctx, grant, in.directoryAltID, in.MessageID)
+		source := d.richReceiptSource(grant, in.Conversation, in.directoryAltID, in.MessageID)
+		if source.chat.IsEmpty() {
+			return result, nil
+		}
+		return d.archive.messageReceiptWithSource(ctx, grant, d.archive.threadID(source.chat.String()), in.MessageID, source)
 	}
 	if op != "send_message" {
 		return d.archive.read(ctx, self, grant, op, in)
@@ -111,6 +121,33 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 		d.rememberIndexedAction(ctx, sentEvent)
 	}
 	return d.archive.decorateSendTimer(ctx, key, result.(sent)), nil
+}
+
+// If WhatsApp omitted the outer recipient, whatsmeow sets Chat to our own
+// address. The encrypted copy from our other device carries the actual peer.
+// Preserve an explicit outer recipient (including its PN/LID representation).
+func (d *whatsappDevice) routeDeviceSentMessage(e *events.Message) *events.Message {
+	if e == nil || !e.Info.IsFromMe || e.SourceWebMsg != nil || e.Info.DeviceSentMeta == nil {
+		return e
+	}
+	self := d.self.Load()
+	if self == nil || self.jid.IsEmpty() {
+		return e
+	}
+	isSelf := func(j types.JID) bool {
+		j = j.ToNonAD()
+		return !j.IsEmpty() && (j == self.jid || j == self.lid)
+	}
+	if !isSelf(e.Info.Sender) || !isSelf(e.Info.Chat) {
+		return e
+	}
+	peer, err := types.ParseJID(e.Info.DeviceSentMeta.DestinationJID)
+	if err != nil || peer.User == "" || !directJID(peer) || isSelf(peer) {
+		return e
+	}
+	clone := *e
+	clone.Info.Chat = peer.ToNonAD()
+	return &clone
 }
 
 // Only live, ordinary text in direct or group chats enters the local index.

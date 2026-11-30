@@ -164,8 +164,8 @@ func TestGroupDeletionRemovesPersistedAnchor(t *testing.T) {
 	if count() != 0 {
 		t.Fatal("native key outlived deleted group text")
 	}
-	anchor, err := d.archive.indexedHistoryAnchor(t.Context(), d.archive.threadID(group.String()), "")
-	if err != nil || anchor != nil {
+	refs, err := d.archive.indexedHistoryReferences(t.Context(), d.archive.threadID(group.String()), "", 1)
+	if err != nil || len(refs) != 0 {
 		t.Fatal("deleted anchor reusable", err)
 	}
 }
