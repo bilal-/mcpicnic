@@ -8,6 +8,18 @@
       "type": "array", "minItems": 1, "uniqueItems": true,
       "items": { "type": "string", "maxLength": 128, "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*)+$" }
     },
+    "FeatureCoverage": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "label", "support", "detail", "operations", "allowed_operations"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "support": { "enum": ["supported", "partial", "unavailable"] },
+        "detail": { "type": "string", "minLength": 1 },
+        "operations": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "allowed_operations": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+      }
+    },
     "Inbox": {
       "type": "object", "additionalProperties": false,
       "required": ["connection_id", "label", "adapter_id", "permissions"],
@@ -15,10 +27,16 @@
         "connection_id": { "$ref": "#/$defs/Id" },
         "label": { "type": "string", "minLength": 1 },
         "adapter_id": { "$ref": "#/$defs/Id" },
-        "permissions": { "$ref": "#/$defs/Permissions" }
+        "permissions": { "$ref": "#/$defs/Permissions" },
+        "coverage": { "type": "array", "items": { "$ref": "#/$defs/FeatureCoverage" } }
       }
     },
-    "list_inboxes_input": { "type": "object", "additionalProperties": false },
+    "list_inboxes_input": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "include_coverage": { "type": "boolean", "default": false, "description": "Include documented connector features, limits and allowed operations per account." }
+      }
+    },
     "list_inboxes_output": {
       "type": "object", "additionalProperties": false, "required": ["inboxes"],
       "properties": { "inboxes": { "type": "array", "items": { "$ref": "#/$defs/Inbox" } } }

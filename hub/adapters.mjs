@@ -97,6 +97,8 @@ export function matches(value, schema) {
         (!schema.uniqueItems || new Set(value).size === value.length) &&
         value.every((v) => matches(v, schema.items))
       );
+    case 'boolean':
+      return typeof value === 'boolean';
     case 'integer':
       return (
         Number.isSafeInteger(value) &&

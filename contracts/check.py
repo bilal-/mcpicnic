@@ -40,6 +40,11 @@ def check_manifest(manifest):
             continue
         if namespace == "messaging" or namespace != manifest["id"]:
             raise ValueError(f"Unregistered namespace or shared capability: {capability}")
+    feature_ids = set()
+    for feature in manifest.get("coverage", []):
+        if feature["id"] in feature_ids or set(feature["operations"]) - manifest["operations"].keys():
+            raise ValueError(f"Duplicate feature or unknown operation: {feature['id']}")
+        feature_ids.add(feature["id"])
     for operation, requirements in manifest["operations"].items():
         if operation == "list_inboxes":
             raise ValueError("The hub owns list_inboxes")
@@ -99,6 +104,21 @@ class CapabilityContract(unittest.TestCase):
         receipt.validate({"state": "unknown", "audience": "unknown", "coverage": "partial"})
         with self.assertRaises(ValidationError):
             receipt.validate({"state": "unread", "audience": "group", "coverage": "partial"})
+
+    def test_feature_coverage_references_are_consistent_and_optional(self):
+        manifest = load("examples/whatsapp.json")
+        feature = manifest["coverage"][0]
+        base = {key: value for key, value in manifest.items() if key != "coverage"}
+        check_manifest(base)
+        for invalid in [
+            [feature, feature],
+            [{**feature, "operations": ["missing_tool"]}],
+            [{**feature, "operations": []}],
+            [{**feature, "support": "unavailable"}],
+        ]:
+            with self.subTest(invalid=invalid), self.assertRaises((ValidationError, ValueError)):
+                check_manifest({**base, "coverage": invalid})
+        check_manifest({**base, "coverage": [{**feature, "support": "unavailable", "operations": []}]})
 
     def test_discovery_uses_ids(self):
         permissions = Draft202012Validator({**TOOLS, "$ref": "#/$defs/Permissions"})

@@ -12,6 +12,8 @@ Registrations are operator-controlled. A manifest is descriptive metadata. Insta
 
 An app adapter manages accounts for one product. Use manifest kind `app` for new products. Draft 2 also accepts `inbox` for existing messaging adapters. A connection belongs to one member and one app adapter. An assistant authorization can cover several connections, and several authorizations can use the same connection. Revoking an assistant authorization preserves the app pairing. Unlinking an app connection ends access from every assistant to that connection. `list_inboxes` discovers messaging connections in the WhatsApp pilot. Future app types can register their own operations.
 
+An app may declare `coverage` in its manifest. Each feature has an app-local ID, a label, a `supported`, `partial` or `unavailable` status, a description of its scope, and references to registered operations. An unavailable feature has no operations. Assistants can request this catalog with `list_inboxes({ "include_coverage": true })`. Each visible account reports the connector's documented coverage and the subset of each feature's operations that the current assistant can call on that account. Coverage never grants access or asserts that a member has any contacts, chats or messages. Without the flag, discovery retains its original response shape. An app that omits coverage makes no coverage claim.
+
 ## Identity and capabilities
 
 A **connection** is one user's paired inbox account. A **grant** binds one user's assistant authorization to permissions on one or more of that user's connections. Two logins to the same assistant product may have separate grants. If the assistant vendor shares one authorization across multiple bots, the UI must describe that account-level scope.

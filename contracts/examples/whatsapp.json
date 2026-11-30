@@ -39,5 +39,19 @@
     "whatsapp_list_contacts": ["whatsapp.contacts_read"],
     "get_message_receipt": ["whatsapp.receipts_read"]
   },
+  "coverage": [
+    {"id": "direct_chats", "label": "Direct chats", "support": "partial", "detail": "The chat list includes Message yourself and conversations with indexed text. It does not enumerate all past one-to-one chats.", "operations": ["list_threads"]},
+    {"id": "contacts", "label": "Named contacts", "support": "partial", "detail": "Lists named identities available to the linked device. A contact entry does not establish that a chat exists.", "operations": ["whatsapp_list_contacts"]},
+    {"id": "groups", "label": "Joined groups", "support": "supported", "detail": "Lists names and temporary IDs for joined groups. Group discovery does not read their messages.", "operations": ["whatsapp_list_groups"]},
+    {"id": "communities", "label": "Communities", "support": "partial", "detail": "Lists joined community names. Community IDs cannot be used to read or send messages. Members and child group rosters are unavailable.", "operations": ["whatsapp_list_communities"]},
+    {"id": "read_text", "label": "Reading and searching text", "support": "partial", "detail": "Reads ordinary text captured after the first messaging read operation. The index holds up to seven days or 1,000 messages per account. Disappearing content is excluded.", "operations": ["list_threads", "read_thread", "search_messages"]},
+    {"id": "old_history", "label": "Earlier chat history", "support": "unavailable", "detail": "The connector does not import earlier messages from the phone. Empty search results cannot establish that an older conversation or message never existed.", "operations": []},
+    {"id": "send_text", "label": "Sending text", "support": "supported", "detail": "Sends text to a known conversation. Sending to a group or contact discovered through a directory also requires that directory permission.", "operations": ["send_message"]},
+    {"id": "chat_pins", "label": "Pinned chats", "support": "unavailable", "detail": "Pinned chat ordering and the list of pinned chats are unavailable.", "operations": []},
+    {"id": "message_pins", "label": "Pinned messages", "support": "unavailable", "detail": "The connector cannot list pinned messages or change message pins.", "operations": []},
+    {"id": "status_updates", "label": "WhatsApp Status updates", "support": "unavailable", "detail": "The ephemeral Status feed, including reading and posting updates, is unavailable.", "operations": []},
+    {"id": "receipts", "label": "Message receipts", "support": "partial", "detail": "Checks evidence for one known outgoing message. Watching starts on the first query for that message. In groups a receipt can reflect one recipient. Unknown does not mean unread.", "operations": ["get_message_receipt"]},
+    {"id": "media", "label": "Media and attachments", "support": "unavailable", "detail": "The connector does not read, download or send images, audio, videos or documents.", "operations": []}
+  ],
   "pairing_methods": ["qr"]
 }

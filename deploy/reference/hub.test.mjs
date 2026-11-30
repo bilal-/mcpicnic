@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { handleHub, forgetConnection } from '../../hub/index.mjs';
-import { assistants, apps } from '../../hub/catalog.mjs';
-import { providers } from '../../hub/adapters.mjs';
+import { assistants, apps, discoveryTool, validateCoverage } from '../../hub/catalog.mjs';
+import { providers, matches } from '../../hub/adapters.mjs';
 import { challenge, hash, randomToken } from '../../hub/common.mjs';
 
 const origin = 'https://hub.example.org';
@@ -582,4 +582,60 @@ test('WhatsApp directories and receipt evidence require separate exact grants on
   assert.deepEqual(new Set(enabled.capabilities.map((cap) => cap.id)), new Set(caps));
   assert(enabled.capabilities.every((cap) => cap.label && cap.description));
   assert(!enabled.capabilities.some((cap) => cap.id === 'whatsapp.contacts_read'));
+});
+
+test('coverage describes connector limits and per-account access without reading account content', async (t) => {
+  const s = await setup(t),
+    client = await s.register();
+  const granted = await s.grant(client, alice, [
+    s.pick('a1', 'messaging.read'),
+    s.pick('a2', 'whatsapp.groups_read')
+  ]);
+  const call = async (args) =>
+    (await (await s.rpc(granted.access_token, 'tools/call', { name: 'list_inboxes', arguments: args })).json())
+      .result;
+  const basic = await call({});
+  const noCoverage = await call({ include_coverage: false });
+  assert.deepEqual(noCoverage.structuredContent, basic.structuredContent);
+  assert(!basic.structuredContent.inboxes.some((row) => Object.hasOwn(row, 'coverage')));
+  const expanded = await call({ include_coverage: true });
+  assert(matches(expanded.structuredContent, discoveryTool.outputSchema));
+  assert.deepEqual(JSON.parse(expanded.content[0].text), expanded.structuredContent);
+  const [read, groups] = ['a1', 'a2'].map((id) =>
+    expanded.structuredContent.inboxes.find((row) => row.connection_id === id)
+  );
+  const byId = (row, id) => row.coverage.find((feature) => feature.id === id);
+  assert.deepEqual(byId(read, 'read_text').allowed_operations, ['list_threads', 'read_thread', 'search_messages']);
+  assert.deepEqual(byId(read, 'groups').allowed_operations, []);
+  assert.equal(byId(read, 'groups').support, 'supported');
+  assert.deepEqual(byId(groups, 'groups').allowed_operations, ['whatsapp_list_groups']);
+  assert.deepEqual(byId(groups, 'read_text').allowed_operations, []);
+  for (const id of ['old_history', 'chat_pins', 'message_pins', 'status_updates', 'media']) {
+    assert.equal(byId(read, id).support, 'unavailable');
+    assert.deepEqual(byId(read, id).allowed_operations, []);
+  }
+  assert.equal(byId(read, 'direct_chats').support, 'partial');
+  assert.deepEqual(byId(read, 'contacts').operations, ['whatsapp_list_contacts']);
+  assert.deepEqual(byId(read, 'receipts').operations, ['get_message_receipt']);
+  assert.equal((await call({ include_coverage: 'true' })).isError, true);
+  assert.equal(s.calls.length, 0);
+});
+
+test('coverage registration rejects duplicate IDs, invalid support states and unknown operation references', () => {
+  const example = {
+    id: 'sample',
+    operations: { read_doc: {} },
+    coverage: [{ id: 'docs', support: 'partial', operations: ['read_doc'] }]
+  };
+  assert.deepEqual(validateCoverage(example), example.coverage);
+  assert.equal(validateCoverage({ id: 'older', operations: {} }), undefined);
+  const [feature] = example.coverage;
+  for (const coverage of [
+    [feature, feature],
+    [{ ...feature, support: 'unavailable' }],
+    [{ ...feature, operations: [] }],
+    [{ ...feature, support: 'future' }],
+    [{ ...feature, operations: ['does_not_exist'] }]
+  ])
+    assert.throws(() => validateCoverage({ ...example, coverage }), /Invalid feature coverage/);
 });

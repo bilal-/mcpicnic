@@ -10,7 +10,7 @@ export const assistants = {
 const descriptions = {
   list_inboxes: [
     'List connected messaging accounts',
-    'List the WhatsApp accounts shared with this assistant and the actions allowed on each. Use this first when asked to check WhatsApp.'
+    'List the WhatsApp accounts shared with this assistant and the actions allowed on each. Use this first when asked to check WhatsApp. Set include_coverage to true for questions about chat history, pins, Status or any app feature; support describes the connector and allowed_operations reflects the current account grant.'
   ],
   list_threads: [
     'List WhatsApp conversations',
@@ -67,10 +67,30 @@ function tool(name, readOnlyHint) {
     }
   };
 }
+// Coverage is descriptive. Reject inconsistent references before exposing an installed app.
+export function validateCoverage(manifest) {
+  const ids = new Set();
+  for (const feature of manifest.coverage ?? []) {
+    if (
+      ids.has(feature.id) ||
+      !['supported', 'partial', 'unavailable'].includes(feature.support) ||
+      !Array.isArray(feature.operations) ||
+      new Set(feature.operations).size !== feature.operations.length ||
+      (feature.support === 'unavailable') !== (feature.operations.length === 0) ||
+      feature.operations.some((name) => !Object.hasOwn(manifest.operations, name))
+    ) {
+      throw Error('Invalid feature coverage for ' + manifest.id + '/' + feature.id);
+    }
+    ids.add(feature.id);
+  }
+  return manifest.coverage;
+}
+
 export const discoveryTool = tool('list_inboxes', true);
 export const apps = {
   [whatsapp.id]: {
     id: whatsapp.id,
+    coverage: validateCoverage(whatsapp),
     capabilities: Object.entries(whatsapp.capabilities).map(([id, details]) => ({ id, ...details })),
     operations: Object.fromEntries(
       Object.entries(whatsapp.operations).map(([name, required]) => [
