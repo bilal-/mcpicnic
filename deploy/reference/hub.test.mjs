@@ -1,0 +1,347 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { handleHub, forgetConnection } from '../../hub/index.mjs';
+import { challenge, hash, randomToken } from '../../hub/common.mjs';
+
+const origin = 'https://hub.example.org';
+const resource = origin + '/mcp';
+const callback = 'https://claude.ai/api/mcp/auth_callback';
+const alice = { google_subject: 'subject-alice' },
+  bob = { google_subject: 'subject-bob' };
+const accounts = { a1: 'Work', a2: 'Personal', b1: 'Personal' };
+const jsonHeaders = { 'Content-Type': 'application/json', Origin: origin };
+async function setup(t) {
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({ modules: true, script: 'export default {}', d1Databases: ['AUTH'] })
+  );
+  t.after(() => mf.dispose());
+  const db = await mf.getD1Database('AUTH');
+  await db.prepare('CREATE TABLE invites (google_subject TEXT UNIQUE)').run();
+  const migration = await readFile(new URL('../../hub/migrations/0003_hub.sql', import.meta.url), 'utf8');
+  for (const statement of migration.split(';').filter((s) => s.trim())) await db.prepare(statement).run();
+  for (const member of [alice, bob])
+    await db.prepare('INSERT INTO invites VALUES (?)').bind(member.google_subject).run();
+  const env = {
+    HUB_ORIGIN: origin,
+    AUTH: db,
+    WHATSAPP_ADAPTER_ORIGIN: 'https://adapter.example.org',
+    WHATSAPP_ADAPTER_TOKEN: 'synthetic-service-key'
+  };
+  const aliceOwner = await hash('mcpicnic:whatsapp:' + alice.google_subject),
+    bobOwner = await hash('mcpicnic:whatsapp:' + bob.google_subject);
+  const calls = [];
+  const adapter = async (url, init) => {
+    const headers = new Headers(init.headers),
+      owner = headers.get('X-MCPicnic-Owner');
+    assert.equal(headers.get('Authorization'), 'Bearer synthetic-service-key');
+    assert([aliceOwner, bobOwner].includes(owner));
+    const ids = owner === aliceOwner ? ['a1', 'a2'] : ['b1'];
+    if (url.pathname === '/v1/connections') {
+      return Response.json({
+        connections: ids.map((id) => ({ connection_id: id, label: accounts[id], status: 'ready' }))
+      });
+    }
+    const [, connection, name] = url.pathname.match(/^\/v1\/connections\/([^/]+)\/operations\/(.+)$/) || [];
+    assert(ids.includes(connection));
+    assert.equal(init.method, 'POST');
+    const grant = headers.get('X-MCPicnic-Grant'),
+      args = JSON.parse(init.body);
+    assert.match(grant, /^[a-f0-9]{64}$/);
+    assert(!Object.hasOwn(args, 'connection_id'));
+    calls.push({ grant, name, connection, args });
+    if (name === 'send_message') return Response.json({ status: 'accepted', message_id: 'sent' });
+    if (name === 'list_threads')
+      return Response.json({
+        threads: [{ conversation_id: 'opaque-self', label: 'Message yourself' }],
+        history_coverage: 'partial'
+      });
+    return Response.json({ messages: [], history_coverage: 'partial' });
+  };
+  const call = (path, init, account) => handleHub(new Request(new URL(path, origin), init), env, account, adapter);
+  const post = (path, body, headers = {}, account) =>
+    call(path, { method: 'POST', headers: { ...jsonHeaders, ...headers }, body: JSON.stringify(body) }, account);
+  const register = async (method = 'none') => {
+    const r = await post('/oauth/register', {
+      client_name: 'Untrusted name',
+      redirect_uris: [callback],
+      token_endpoint_auth_method: method
+    });
+    assert.equal(r.status, 201);
+    return r.json();
+  };
+  const begin = async (client) => {
+    const verifier = randomToken(),
+      state = randomToken();
+    const params = new URLSearchParams({
+      response_type: 'code',
+      resource,
+      scope: 'mcp',
+      client_id: client.client_id,
+      redirect_uri: callback,
+      code_challenge_method: 'S256',
+      code_challenge: await challenge(verifier),
+      state
+    });
+    const r = await call('/oauth/authorize?' + params);
+    assert.equal(r.status, 302);
+    const request = new URL(r.headers.get('location'), origin).searchParams.get('request'),
+      cookie = r.headers.get('set-cookie').split(';')[0];
+    return { verifier, state, request, cookie };
+  };
+  const consent = (flow, account, connections, decision = 'allow') =>
+    post('/api/consent', { request: flow.request, decision, connections }, { cookie: flow.cookie }, account);
+  const exchange = (client, fields, path = '/oauth/token') => {
+    const headers = { 'content-type': 'application/x-www-form-urlencoded' };
+    const body = new URLSearchParams({ client_id: client.client_id, ...fields });
+    if (client.token_endpoint_auth_method === 'client_secret_post')
+      body.set('client_secret', client.client_secret);
+    if (client.token_endpoint_auth_method === 'client_secret_basic')
+      headers.authorization = 'Basic ' + btoa(client.client_id + ':' + client.client_secret);
+    return call(path, { method: 'POST', headers, body });
+  };
+  const ask = async (client, flow, user, picks) => {
+    const r = await consent(flow, user, picks);
+    assert.equal(r.status, 200);
+    const redirect = new URL((await r.json()).redirect);
+    assert.equal(redirect.origin + redirect.pathname, callback);
+    assert.equal(redirect.searchParams.get('state'), flow.state);
+    return {
+      grant_type: 'authorization_code',
+      code: redirect.searchParams.get('code'),
+      redirect_uri: callback,
+      resource,
+      code_verifier: flow.verifier
+    };
+  };
+  const rpc = (token, method, params = {}, headers = {}) =>
+    post('/mcp', { jsonrpc: '2.0', id: 1, method, params }, { authorization: 'Bearer ' + token, ...headers });
+  const pick = (connection_id, ...permissions) => ({ app_id: 'whatsapp', connection_id, permissions });
+  const grant = async (client, user, picks) => {
+    const flow = await begin(client);
+    assert.equal(
+      (await call('/api/consent?request=' + flow.request, { headers: { cookie: flow.cookie } }, user)).status,
+      200
+    );
+    const fields = await ask(client, flow, user, picks),
+      issued = await exchange(client, fields);
+    assert.equal(issued.status, 200);
+    return issued.json();
+  };
+  return { env, db, call, post, register, begin, consent, ask, exchange, rpc, pick, grant, calls };
+}
+test('OAuth challenge, resource and browser binding; dynamic registration ignores client branding', async (t) => {
+  const s = await setup(t);
+  const auth = await s.call('/mcp');
+  assert.equal(auth.status, 401);
+  assert.match(auth.headers.get('WWW-Authenticate'), /oauth-protected-resource\/mcp/);
+  assert.equal((await (await s.call('/.well-known/oauth-protected-resource/mcp')).json()).resource, resource);
+  assert.equal((await (await s.call('/.well-known/oauth-authorization-server')).json()).issuer, origin);
+  assert.equal(
+    (await s.post('/oauth/register', { redirect_uris: ['https://other.example.org/callback'] })).status,
+    400
+  );
+  for (const method of ['none', 'client_secret_basic', 'client_secret_post']) {
+    const client = await s.register(method);
+    assert.equal(client.client_name, 'Claude');
+    const flow = await s.begin(client);
+    assert.equal((await s.call('/api/consent?request=' + flow.request, {}, alice)).status, 404);
+    assert.equal(
+      (await s.call('/api/consent?request=' + flow.request, { headers: { cookie: flow.cookie } })).status,
+      401
+    );
+    const info = await s.call('/api/consent?request=' + flow.request, { headers: { cookie: flow.cookie } }, alice);
+    assert.deepEqual(
+      (await info.json()).accounts.map((a) => a.connection_id),
+      ['a1', 'a2']
+    );
+    assert.equal(
+      (await s.call('/api/consent?request=' + flow.request, { headers: { cookie: flow.cookie } }, bob)).status,
+      404
+    );
+    assert.equal((await s.consent(flow, bob, [s.pick('b1', 'messaging.read')])).status, 404);
+    assert.equal((await s.consent(flow, alice, [s.pick('b1', 'messaging.read')])).status, 400);
+    assert.equal((await s.consent(flow, alice, [s.pick('a1', 'whatsapp.future')])).status, 400);
+    const fields = await s.ask(client, flow, alice, [s.pick('a1', 'messaging.read')]);
+    assert.equal((await s.consent(flow, alice, [s.pick('a1', 'messaging.read')])).status, 404);
+    assert.equal((await s.exchange(client, { ...fields, code_verifier: randomToken() })).status, 400);
+    assert.equal((await s.exchange(client, { ...fields, resource: origin + '/different' })).status, 400);
+    assert.equal((await s.exchange(client, { ...fields, redirect_uri: callback + '/' })).status, 400);
+    if (method !== 'none')
+      assert.equal((await s.exchange({ ...client, client_secret: randomToken() }, fields)).status, 401);
+    const results = await Promise.all([s.exchange(client, fields), s.exchange(client, fields)]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 400]);
+  }
+});
+test('grant isolation, immediate revocation, exact account permissions, safe upstream calls and unlink', async (t) => {
+  const s = await setup(t),
+    client = await s.register();
+  const a = await s.grant(client, alice, [s.pick('a1', 'messaging.read'), s.pick('a2', 'messaging.send')]);
+  const b = await s.grant(client, bob, [s.pick('b1', 'messaging.read')]);
+  const a2 = await s.grant(client, alice, [s.pick('a1', 'messaging.read')]);
+  const tools = async (token) => (await (await s.rpc(token, 'tools/list')).json()).result.tools.map((v) => v.name);
+  assert.deepEqual(await tools(b.access_token), [
+    'list_inboxes',
+    'list_threads',
+    'read_thread',
+    'search_messages'
+  ]);
+  assert((await tools(a.access_token)).includes('send_message'));
+  const tool = async (token, name, args) =>
+    (await (await s.rpc(token, 'tools/call', { name, arguments: args })).json()).result;
+  assert.deepEqual(
+    (await tool(a.access_token, 'list_inboxes', {})).structuredContent.inboxes.map((i) => i.connection_id),
+    ['a1', 'a2']
+  );
+  const send = { conversation_id: 'opaque-self', text: 'Synthetic', idempotency_key: 'same-intent' };
+  for (const [token, name, args] of [
+    [a.access_token, 'send_message', { ...send, connection_id: 'a1' }],
+    [b.access_token, 'list_threads', { connection_id: 'a1' }],
+    [a.access_token, 'read_thread', { connection_id: 'a2', conversation_id: 'opaque-self' }],
+    [a2.access_token, 'send_message', { ...send, connection_id: 'a2' }]
+  ]) {
+    assert.equal(JSON.parse((await tool(token, name, args)).content[0].text).code, 'access_denied');
+  }
+  assert.equal(s.calls.length, 0);
+  assert.equal(
+    (await tool(a.access_token, 'list_threads', { connection_id: 'a1' })).structuredContent.threads[0].label,
+    'Message yourself'
+  );
+  assert.equal(
+    (await tool(a.access_token, 'send_message', { ...send, connection_id: 'a2' })).structuredContent.status,
+    'accepted'
+  );
+  const grants = (await (await s.call('/api/grants', {}, alice)).json()).grants;
+  assert.equal(grants.length, 2);
+  const id = grants.find((g) => g.connections.length === 2).id;
+  assert.equal(s.calls[0].grant, id);
+  assert.equal(s.calls[1].grant, id);
+  const del = (member, headers) => s.call('/api/grants/' + id, { method: 'DELETE', headers }, member);
+  assert.equal((await del(bob, { Origin: origin })).status, 404);
+  assert.equal((await del(alice, { Origin: 'https://other.example.org' })).status, 403);
+  assert.equal((await del(alice, { Origin: origin })).status, 204);
+  assert.equal((await s.rpc(a.access_token, 'tools/list')).status, 401);
+  assert((await tools(a2.access_token)).includes('list_threads'));
+  await forgetConnection(s.db, alice.google_subject, 'whatsapp', 'a1');
+  assert.deepEqual(await tools(a2.access_token), []);
+  assert((await tools(b.access_token)).includes('list_threads'));
+});
+test('refresh token rotation, client binding, token reuse and revocation', async (t) => {
+  const s = await setup(t),
+    client = await s.register(),
+    other = await s.register();
+  const issued = await s.grant(client, alice, [s.pick('a1', 'messaging.read')]);
+  const data = { grant_type: 'refresh_token', refresh_token: issued.refresh_token, resource };
+  assert.equal((await s.exchange(other, data)).status, 400);
+  assert.equal((await s.exchange(client, { ...data, scope: 'other' })).status, 400);
+  const fresh = await s.exchange(client, data);
+  assert.equal(fresh.status, 200);
+  const next = await fresh.json();
+  assert.notEqual(next.refresh_token, issued.refresh_token);
+  assert.equal((await s.rpc(issued.access_token, 'ping')).status, 401);
+  assert.equal((await s.rpc(next.access_token, 'ping')).status, 200);
+  assert.equal((await s.exchange(client, data)).status, 400);
+  assert.equal((await s.rpc(next.access_token, 'ping')).status, 401);
+  const revoked = await s.grant(client, alice, [s.pick('a1', 'messaging.read')]);
+  assert.equal((await s.exchange(client, { token: revoked.refresh_token }, '/oauth/revoke')).status, 200);
+  assert.equal((await s.rpc(revoked.access_token, 'ping')).status, 401);
+});
+test('stateless MCP modern discovery and legacy initialization, origin and metadata enforcement', async (t) => {
+  const s = await setup(t),
+    c = await s.register(),
+    { access_token: token } = await s.grant(c, alice, [s.pick('a1', 'messaging.read')]);
+  const r = await s.rpc(token, 'initialize', {
+    protocolVersion: '2025-11-25',
+    capabilities: {},
+    clientInfo: { name: 'test', version: '1' }
+  });
+  assert.equal((await r.json()).result.protocolVersion, '2025-11-25');
+  const meta = {
+    'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+    'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' },
+    'io.modelcontextprotocol/clientCapabilities': {}
+  };
+  const headers = { 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'server/discover' };
+  assert(
+    (
+      await (await s.rpc(token, 'server/discover', { _meta: meta }, headers)).json()
+    ).result.supportedVersions.includes('2026-07-28')
+  );
+  assert.equal((await s.rpc(token, 'ping', { _meta: meta }, headers)).status, 400);
+  assert.equal((await s.rpc(token, 'tools/list', {}, { Origin: 'https://other.example.org' })).status, 403);
+  assert.equal((await s.call('/mcp', { headers: { Authorization: 'Bearer ' + token } })).status, 405);
+  assert.equal(
+    (
+      await s.post(
+        '/mcp',
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { authorization: 'Bearer ' + token }
+      )
+    ).status,
+    202
+  );
+});
+
+test('concurrent refreshes that both observed a current token issue just one usable replacement', async (t) => {
+  const s = await setup(t),
+    client = await s.register();
+  const old = await s.grant(client, alice, [s.pick('a1', 'messaging.read')]);
+  let observed = 0,
+    release;
+  const barrier = new Promise((resolve) => {
+    release = resolve;
+  });
+  // Put the two D1 reads before either CAS transaction. Everything else still uses the real D1 runtime.
+  s.env.AUTH = {
+    batch: (statements) => s.db.batch(statements),
+    prepare(sql) {
+      const prepared = s.db.prepare(sql);
+      if (!sql.startsWith('SELECT id FROM hub_grants WHERE client_id=? AND resource=? AND refresh_hash=?'))
+        return prepared;
+      return {
+        bind: (...values) => ({
+          first: async () => {
+            const current = await prepared.bind(...values).first();
+            if (++observed === 2) release();
+            await barrier;
+            return current;
+          }
+        })
+      };
+    }
+  };
+  const data = { grant_type: 'refresh_token', refresh_token: old.refresh_token, resource };
+  const pair = await Promise.all([s.exchange(client, data), s.exchange(client, data)]);
+  assert.deepEqual(pair.map((r) => r.status).sort(), [200, 400]);
+  assert.equal((await s.rpc((await pair.find((r) => r.ok).json()).access_token, 'ping')).status, 200);
+});
+
+test('expired and revoked invites lose access; denial and stale browser approvals are terminal', async (t) => {
+  const s = await setup(t),
+    client = await s.register(),
+    flow = await s.begin(client);
+  await s.call('/api/consent?request=' + flow.request, { headers: { cookie: flow.cookie } }, alice);
+  const denied = await s.consent(flow, alice, [], 'deny');
+  assert.equal(denied.status, 200);
+  const url = new URL((await denied.json()).redirect);
+  assert.equal(url.origin + url.pathname, callback);
+  assert.equal(url.searchParams.get('error'), 'access_denied');
+  assert.equal(url.searchParams.get('state'), flow.state);
+  assert.equal((await s.consent(flow, alice, [s.pick('a1', 'messaging.read')])).status, 404);
+  const expired = await s.begin(client);
+  await s.db.prepare('UPDATE hub_requests SET expires_at=0 WHERE id=?').bind(expired.request).run();
+  assert.equal(
+    (await s.call('/api/consent?request=' + expired.request, { headers: { cookie: expired.cookie } }, alice))
+      .status,
+    404
+  );
+  const token = await s.grant(client, alice, [s.pick('a1', 'messaging.read')]);
+  await s.db.prepare('DELETE FROM invites WHERE google_subject=?').bind(alice.google_subject).run();
+  assert.equal((await s.rpc(token.access_token, 'tools/list')).status, 401);
+  assert.equal(
+    (await s.exchange(client, { grant_type: 'refresh_token', refresh_token: token.refresh_token, resource }))
+      .status,
+    400
+  );
+});
