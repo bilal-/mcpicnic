@@ -14,7 +14,7 @@ const alice = { google_subject: 'subject-alice' },
   bob = { google_subject: 'subject-bob' };
 const accounts = { a1: 'Work', a2: 'Personal', b1: 'Personal' };
 const jsonHeaders = { 'Content-Type': 'application/json', Origin: origin };
-async function setup(t) {
+async function setup(t, respond) {
   const mf = new Miniflare(
     convertV4MiniflareOptions({ modules: true, script: 'export default {}', d1Databases: ['AUTH'] })
   );
@@ -60,6 +60,8 @@ async function setup(t) {
       directoryCapability: headers.get('X-MCPicnic-Directory-Capability'),
       messageRead: headers.get('X-MCPicnic-Message-Read')
     });
+    const custom = await respond?.(name, args, connection);
+    if (custom) return custom;
     if (['whatsapp_list_status_activity', 'whatsapp_list_observed_pins'].includes(name)) {
       return Response.json({
         coverage: 'partial',
@@ -798,4 +800,68 @@ test('the read-only shortcut exposes exactly the authorized read tools from the 
   assert.ok(listed.every(tool => tool.annotations.readOnlyHint === true));
   assert.deepEqual(listed.map(tool => tool.name).sort(), ['list_inboxes', ...Object.entries(apps.whatsapp.operations)
     .filter(([,op]) => op.tool.annotations.readOnlyHint).map(([name]) => name)].sort());
+});
+
+test('cached WhatsApp tool names surface authorized history, phone-only chats and sync outcomes', async t => {
+  const older = { message_id: 'old', conversation_id: 'family', sender: 'Test', timestamp: '2024-10-01T12:00:00Z', text: 'train tickets' };
+  let state = 'pending';
+  const s = await setup(t, (name, args) => {
+    if (name === 'whatsapp_list_history_chats' && state === 'service-error')
+      return Response.json({code:'not_found'}, {status:404});
+    if (name === 'whatsapp_list_history_chats') return Response.json({
+      threads: state === 'received' ? [{conversation_id: 'family', label: 'Family'}] : [],
+      history_coverage: 'partial', sync_state: state
+    });
+    if (name === 'read_thread' && args.conversation_id === 'family')
+      return Response.json({ code: 'not_found' }, {status: 404});
+    if (['whatsapp_search_history', 'whatsapp_read_history'].includes(name)) return Response.json({
+      messages: state === 'received' ? [older] : [], sync_state: state, history_coverage: 'partial',
+      ...(args.query === 'train' && !args.cursor && { next_cursor: 'signed.page' })
+    });
+  });
+  const client = await s.register();
+  const grant = await s.grant(client, alice, [
+    s.pick('a1', 'messaging.read', 'whatsapp.history_read'), s.pick('a2', 'messaging.read')
+  ]);
+  const call = async (name, args = {}) => (await (await s.rpc(grant.access_token, 'tools/call', {
+    name, arguments: { connection_id: 'a1', ...args }
+  })).json()).result;
+  assert.match((await call('list_threads')).structuredContent.history_note, /pending/);
+  state = 'received';
+  const list = (await call('list_threads')).structuredContent;
+  assert.deepEqual(list.threads.map(row => row.label), ['Message yourself', 'Family']);
+  assert.equal((await call('read_thread', {conversation_id:'family'})).structuredContent.messages[0].text, older.text);
+  const page = (await call('search_messages', {query:'train'})).structuredContent;
+  assert.deepEqual(page.messages, [older]);
+  assert.equal(page.next_cursor, 'phone:signed.page');
+  const before = s.calls.length;
+  await call('search_messages', {query:'train', cursor:page.next_cursor});
+  assert.deepEqual(s.calls.slice(before).map(c => [c.name, c.args.cursor]), [['whatsapp_search_history', 'signed.page']]);
+  const full = (await call('list_threads', {limit:1})).structuredContent;
+  assert.equal(full.next_cursor, 'phone:');
+  assert.deepEqual((await call('list_threads', {cursor:full.next_cursor})).structuredContent.threads.map(row=>row.label), ['Family']);
+  for (state of ['timed_out', 'failed'])
+    assert.match((await call('list_threads', {cursor:'phone:'})).structuredContent.history_note, /coverage is unknown/);
+  state = 'service-error';
+  const partial = (await call('list_threads')).structuredContent;
+  assert.equal(partial.threads[0].label, 'Message yourself');
+  assert.match(partial.history_note, /lookup did not succeed/);
+  const restricted = s.calls.length;
+  assert.equal((await call('list_threads', {connection_id:'a2'})).structuredContent.threads.length, 1);
+  assert.ok((await call('list_threads', {connection_id:'a2',cursor:'phone:'})).isError);
+  assert.deepEqual(s.calls.slice(restricted).map(c => c.name), ['list_threads']);
+});
+
+test('narrowing an account grant during a recent read blocks the follow-up phone request', async t => {
+  const s = await setup(t, async name => {
+    if (name === 'list_threads') {
+      await s.db.prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?')
+        .bind(JSON.stringify(['messaging.read']), 'a1').run();
+    }
+  });
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', 'messaging.read', 'whatsapp.history_read')]);
+  const call = await s.rpc(grant.access_token, 'tools/call', {name:'list_threads', arguments:{connection_id:'a1'}});
+  const result = (await call.json()).result;
+  assert.equal(JSON.parse(result.content[0].text).code, 'access_denied');
+  assert.deepEqual(s.calls.map(c => c.name), ['list_threads']);
 });

@@ -23,6 +23,8 @@ Use a connected personal WhatsApp account. Reauthorize the assistant to choose t
 
 ## Limits and evidence
 
+The ordinary chat list, message search and thread read can also return phone history when that account grants both message reading and phone history. Their inputs stay the same. For an older conversation, a client can pass `cursor: "phone:"` to any of these three tools to go directly to the phone, even if it has cached an earlier tool list. Otherwise it gets indexed results first, followed by available phone results. Follow `next_cursor` for more. A pending, timed-out or failed phone request is reported in `history_note`. An empty partial snapshot cannot establish that there are no earlier messages.
+
 The default recent-text index contains up to 1,000 ordinary direct and group texts for seven days after the first recent-text read. Historical requests use separate grant-scoped memory for up to ten minutes, bounded to 5,000 texts and 8 MiB per history session. Text retrieval, per-chat attachment retrieval, and detailed metadata are separate permissions. The adapter excludes view-once and disappearing content from these snapshots. An expired media reference may fail even when a text message is searchable.
 
 Outgoing ordinary messages apply a known disappearing timer. A group lookup checks the native group setting. A previously paired direct chat can have an unknown setting until an authoritative event or phone snapshot supplies it. In that case the connector uses native sending, does not cache the outgoing payload and reports `chat_timer: unknown`. Check the sent message on the phone when its expiry matters.
