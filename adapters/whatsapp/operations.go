@@ -31,6 +31,7 @@ var (
 var denied = &opError{"access_denied", "A valid grant for this operation is required.", 403}
 
 type opInput struct {
+	shareReadIDs                           bool
 	MessageID                              string
 	directoryCap, directoryJID             string
 	directoryAltID                         string
@@ -177,6 +178,13 @@ func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
 		err = denied
 	} else if len(caps) == 1 {
 		in.directoryCap = caps[0]
+	}
+	if values := r.Header.Values("X-MCPicnic-Message-Read"); len(values) > 0 {
+		if op != observedPins || len(values) != 1 || values[0] != "1" {
+			err = denied
+		} else {
+			in.shareReadIDs = true
+		}
 	}
 	var result any
 	if err == nil {

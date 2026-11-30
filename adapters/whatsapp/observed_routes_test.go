@@ -69,3 +69,33 @@ func TestGatewayDirectoryHeaderAndReceiptShape(t *testing.T) {
 		t.Fatal("receipt shape, unknown result, or indexing boundary violated")
 	}
 }
+
+func TestPinMessageIDHeaderIsTrustedAndUnambiguous(t *testing.T) {
+	m := &manager{}
+	h := handler(m, "internal")
+	for _, tc := range []struct {
+		op, body string
+		header   []string
+		status   int
+	}{
+		{observedPins, `{"conversation_id":"fixture","shareReadIDs":true}`, nil, 400},
+		{observedPins, `{"conversation_id":"fixture"}`, []string{"1", "1"}, 403},
+		{observedPins, `{"conversation_id":"fixture"}`, []string{"false"}, 403},
+		{statusActivity, `{}`, []string{"1"}, 403},
+		{observedPins, `{"conversation_id":"fixture"}`, []string{"1"}, 404},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/connections/nowhere/operations/"+tc.op, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer internal")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-MCPicnic-Owner", "fixture")
+		req.Header.Set("X-MCPicnic-Grant", "fixture")
+		for _, v := range tc.header {
+			req.Header.Add("X-MCPicnic-Message-Read", v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Fatalf("%s expected %d, received %d", tc.op, tc.status, w.Code)
+		}
+	}
+}
