@@ -21,6 +21,7 @@ def load(name):
 MANIFEST = Draft202012Validator(load("manifest.schema.json"), format_checker=FormatChecker())
 TOOLS = load("tools.schema.json")
 SHARED = {
+    "list_threads": "messaging.read",
     "search_messages": "messaging.read",
     "read_thread": "messaging.read",
     "send_message": "messaging.send",
@@ -30,7 +31,7 @@ SHARED = {
 def check_manifest(manifest):
     """Check schema and local cross-references. Registration also checks installed handlers."""
     MANIFEST.validate(manifest)
-    if manifest["kind"] != "inbox":
+    if manifest["kind"] not in {"inbox", "app"}:
         return
     declared = set(manifest["capabilities"])
     for capability in declared:

@@ -7,7 +7,7 @@
     "contract_version": { "const": 2 },
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
     "name": { "type": "string", "minLength": 1 },
-    "kind": { "enum": ["inbox", "assistant"] }
+    "kind": { "enum": ["app", "inbox", "assistant"] }
   },
   "$defs": {
     "capability_id": {
@@ -26,7 +26,7 @@
   "oneOf": [
     {
       "properties": {
-        "kind": { "const": "inbox" },
+        "kind": { "enum": ["app", "inbox"] },
         "capabilities": {
           "type": "object", "minProperties": 1,
           "propertyNames": { "$ref": "#/$defs/capability_id" },

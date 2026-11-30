@@ -5,28 +5,42 @@
   <img src="brand-kit/raster/social/mcpicnic-readme-header-light@2x.png" alt="MCPicnic" width="960">
 </picture>
 
-MCPicnic is an open-source hub that connects your tools to AI assistants through the Model Context Protocol (MCP). Plugins can bring in tools that lack their own MCP server. Pair a tool once and choose what each assistant can do with it.
+Connect an app account once. Choose which assistants can use it and what each one can do. MCPicnic publishes the approved tools through a single Model Context Protocol endpoint.
 
-**Project status:** The private pilot has verified WhatsApp inbox discovery and a single approved self-message through Claude. This repository contains the adapter contracts and a [self-hostable WhatsApp pairing service](adapters/whatsapp/README.md). The service lets one user link several named accounts, check their status, and unlink each independently. Assistant access to those accounts is a separate step.
+## Try WhatsApp with Claude
+
+The hosted pilot accepts invited Google accounts. Open [Your connections](https://mcpicnic.com/connections), link WhatsApp from your phone, then add `https://mcpicnic.com/mcp` as a custom connector in Claude. Approve the accounts and actions you want to share. The [tester guide](https://mcpicnic.com/guide) walks through your first self-chat test and revocation.
+
+You can link multiple WhatsApp numbers, use independent read and send grants, list available conversations, search recent text, read a thread and send a text message. Search coverage is partial. MCPicnic does not collect product telemetry. See [privacy and retention](PRIVACY.md) before pairing. MCPicnic is an independent project and uses an unofficial WhatsApp linked-device library.
+
+## Self-host
+
+The [single-owner deployment guide](deploy/reference/README.md) runs the open-source MCP hub on a Cloudflare Worker with D1. A small Go service maintains the WhatsApp connections on your server. You get QR pairing, assistant authorization and revocation without the hosted member website.
+
+| Component | What it owns |
+| --- | --- |
+| [Hub](hub/) | MCP discovery, OAuth, per-assistant grants, tool routing and enforcement on every call |
+| [WhatsApp adapter](adapters/whatsapp/README.md) | Linked devices, local text history, connection state and idempotent sends |
+| [Reference deployment](deploy/reference/) | Operator sign-in, consent, account management and deployment configuration |
+| [Contracts](contracts/protocol.md) | App and assistant manifests, capabilities, tool input/output schemas and compatibility rules |
+
+## Contributing an integration
+
+An app adapter manages a real account and implements operations with explicit capabilities. An assistant integration declares the operations it can expose and how to authorize its client. The hub maps each assistant authorization to specific app connections. New permissions start ungranted. If an official integration supersedes a plugin, users authorize the replacement before retiring their old connection.
+
+Start with the [app and assistant examples](contracts/examples/), [manifest schema](contracts/manifest.schema.json) and [tool schemas](contracts/tools.schema.json). Run the contract checks and the adapter tests from the repository root.
+
+```sh
+uv run contracts/check.py
+(cd adapters/whatsapp && go test -race ./...)
+```
 
 ## Roadmap
 
-| Phase | Inboxes | Assistants |
+| Phase | App connections | Assistants |
 | --- | --- | --- |
-| 1 | WhatsApp | Claude |
-| 2 | Add Google Messages for web | Claude |
-| 3 | Both inboxes | Add Codex |
+| 1 · Invite-only pilot | WhatsApp | Claude web custom connector |
+| 2 · Planned | WhatsApp and Google Messages for web | Claude |
+| 3 · Planned | Both messaging apps | Claude and Codex |
 
-After phase 3, pause and reassess. Each integration has to work end to end in its named assistant before it is called supported. MCPicnic is an independent project.
-
-## How the pieces fit
-
-An **inbox adapter** maintains a paired messaging session and implements operations such as search or send. An **assistant adapter** describes how a client discovers those operations and authorizes access. Compatible assistants can use the same remote MCP endpoint. The **hub** owns user identity, grants, routing, and revocation.
-
-Permissions belong to each product and connection. Phase 1 uses the independent capabilities `messaging.read` and `messaging.send`. A future product action such as canceling a calendar event gets its own capability and consent. Adding an adapter operation never gives an existing assistant more authority. The project accepts no product telemetry, including from adapters.
-
-Start with the [adapter protocol](contracts/protocol.md), the [manifest schema](contracts/manifest.schema.json), and the [message operation schemas](contracts/tools.schema.json). The [example manifests](contracts/examples/) describe phase 1 design targets. Run `uv run contracts/check.py` to validate the examples and capability contract cases.
-
-The [brand kit](brand-kit/README.md) includes logos, app icons and social images.
-
-Released under the [MIT license](LICENSE).
+The code is [MIT licensed](LICENSE). The [brand policy](TRADEMARKS.md) covers the project name and visual assets.

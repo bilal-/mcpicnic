@@ -24,6 +24,25 @@
       "properties": { "inboxes": { "type": "array", "items": { "$ref": "#/$defs/Inbox" } } }
     },
     "Limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 },
+    "list_threads_input": {
+      "type": "object", "additionalProperties": false, "required": ["connection_id"],
+      "properties": {
+        "connection_id": { "$ref": "#/$defs/Id" },
+        "limit": { "$ref": "#/$defs/Limit" },
+        "cursor": { "$ref": "#/$defs/Id" }
+      }
+    },
+    "list_threads_output": {
+      "type": "object", "additionalProperties": false, "required": ["threads", "history_coverage"],
+      "properties": {
+        "threads": { "type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["conversation_id", "label"],
+          "properties": { "conversation_id": { "$ref": "#/$defs/Id" }, "label": { "type": "string" } }
+        } },
+        "history_coverage": { "enum": ["complete", "partial", "unknown"] },
+        "next_cursor": { "$ref": "#/$defs/Id" }
+      }
+    },
     "search_messages_input": {
       "type": "object", "additionalProperties": false, "required": ["connection_id", "query"],
       "properties": {
@@ -70,7 +89,7 @@
       "properties": {
         "connection_id": { "$ref": "#/$defs/Id" },
         "conversation_id": { "$ref": "#/$defs/Id" },
-        "text": { "type": "string", "minLength": 1 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4096 },
         "idempotency_key": { "type": "string", "minLength": 1, "maxLength": 128 }
       }
     },

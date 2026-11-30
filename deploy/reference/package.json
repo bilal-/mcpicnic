@@ -1,0 +1,15 @@
+{
+  "name": "mcpicnic-reference",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test *.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1",
+    "miniflare": "5.20261001.0-alpha",
+    "qrcode-generator": "2.0.4",
+    "wrangler": "4.147.0"
+  }
+}

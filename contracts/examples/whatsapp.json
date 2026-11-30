@@ -14,6 +14,7 @@
     }
   },
   "operations": {
+    "list_threads": ["messaging.read"],
     "search_messages": ["messaging.read"],
     "read_thread": ["messaging.read"],
     "send_message": ["messaging.send"]

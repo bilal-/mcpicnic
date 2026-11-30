@@ -1,9 +1,0 @@
-{
-  "contract_version": 2,
-  "id": "claude-duet",
-  "name": "Claude Duet",
-  "kind": "assistant",
-  "operations": ["search_messages", "read_thread", "send_message"],
-  "transport": "mcp-streamable-http",
-  "setup_docs": "https://support.claude.com/en/articles/17631495-get-started-with-claude-duet"
-}

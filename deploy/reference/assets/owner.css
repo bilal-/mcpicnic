@@ -1,0 +1,60 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 43rem;
+  margin: 5vh auto;
+  padding: 0 1rem;
+}
+header,
+li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.7rem;
+}
+section {
+  margin-block: 2.2rem;
+}
+h2 {
+  margin: 0 0 0.7rem;
+}
+p {
+  line-height: 1.5;
+}
+ul {
+  padding: 0;
+}
+li {
+  padding: 0.65rem 0;
+  border-bottom: 1px solid GrayText;
+}
+fieldset {
+  margin: 0.75rem 0;
+}
+fieldset label {
+  display: block;
+  padding: 0.25rem;
+}
+input,
+button {
+  font: inherit;
+}
+button {
+  padding: 0.35rem 0.65rem;
+  cursor: pointer;
+}
+code {
+  overflow-wrap: anywhere;
+}
+#qr {
+  display: block;
+  max-width: 100%;
+  margin-block: 1rem;
+  image-rendering: pixelated;
+}

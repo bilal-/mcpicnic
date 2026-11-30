@@ -1,0 +1,173 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes, createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { build } from 'esbuild';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+
+const origin = 'https://owner.example.org';
+const ownerKey = randomBytes(32).toString('hex');
+const redirect = 'https://claude.ai/api/mcp/auth_callback';
+
+test('operator pairs accounts and authorizes a revocable Claude connector', async (t) => {
+  const script = await build({
+    stdin: {
+      contents:
+        "import {route} from './worker.mjs'; export default {fetch(req,env){return route(req,env,(url,init)=>env.TEST_ADAPTER.fetch(url,init))}}",
+      resolveDir: process.cwd(),
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+  });
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: true,
+      script: script.outputFiles[0].text,
+      compatibilityDate: '2026-10-08',
+      d1Databases: ['AUTH'],
+      bindings: {
+        HUB_ORIGIN: origin,
+        OWNER_KEY: ownerKey,
+        WHATSAPP_ADAPTER_ORIGIN: 'https://adapter.invalid',
+        WHATSAPP_ADAPTER_TOKEN: 'fixture-only',
+      },
+      serviceBindings: {
+        TEST_ADAPTER: async (req) => {
+          assert.equal(req.headers.get('Authorization'), 'Bearer fixture-only');
+          assert.match(req.headers.get('X-MCPicnic-Owner'), /^[0-9a-f]{64}$/);
+          const path = new URL(req.url).pathname;
+          if (path === '/v1/connections')
+            return Response.json({
+              connections: [{ label: 'Pilot fixture', connection_id: 'alpha', status: 'ready' }],
+            });
+          if (path === '/v1/pairings' && req.method === 'POST') {
+            assert.deepEqual(await req.json(), { label: 'Reference test' });
+            return Response.json(
+              {
+                attempt_id: 'test',
+                status: 'pending',
+                challenge: { method: 'qr', payload: 'fixture' },
+              },
+              { status: 201 },
+            );
+          }
+          throw Error('Unexpected fixture path ' + path);
+        },
+      },
+    }),
+  );
+  t.after(() => mf.dispose());
+  const db = await mf.getD1Database('AUTH');
+  for (const name of ['migrations/0001_owner.sql', '../../hub/migrations/0003_hub.sql']) {
+    for (const sql of (await readFile(name, 'utf8')).split(';').filter((s) => s.trim()))
+      await db.prepare(sql).run();
+  }
+  const call = (path, options = {}) =>
+    mf.dispatchFetch(origin + path, { redirect: 'manual', ...options });
+  const post = (body, cookie = '') => ({
+    method: 'POST',
+    headers: { origin, cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  assert.equal((await call('/manage/connections')).status, 401);
+  assert.equal((await call('/owner/sign-in', post({ key: 'invalid' }))).status, 403);
+  const signedIn = await call('/owner/sign-in', post({ key: ownerKey }));
+  assert.equal(signedIn.status, 200);
+  const session = signedIn.headers.get('set-cookie').split(';')[0];
+  const pairing = await call('/manage/pairings', post({ label: 'Reference test' }, session));
+  assert.equal(pairing.status, 201, await pairing.text());
+  const accountList = await call('/manage/connections', { headers: { cookie: session } });
+  assert.equal((await accountList.json()).connections.length, 1);
+  const forged = post({ label: 'Other' }, session);
+  forged.headers.origin = 'https://foreign.invalid';
+  assert.equal((await call('/manage/pairings', forged)).status, 403);
+  assert.equal((await call('/mcp', post({}))).status, 401);
+  const client = await (
+    await call(
+      '/oauth/register',
+      post({ redirect_uris: [redirect], token_endpoint_auth_method: 'none' }),
+    )
+  ).json();
+  assert.ok(client.client_id);
+  const verifier = randomBytes(32).toString('base64url');
+  const params = new URLSearchParams({
+    client_id: client.client_id,
+    redirect_uri: redirect,
+    response_type: 'code',
+    code_challenge_method: 'S256',
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    resource: origin + '/mcp',
+    state: 'state',
+  });
+  const authorize = await call('/oauth/authorize?' + params);
+  assert.equal(authorize.status, 302);
+  const consentId = new URL(authorize.headers.get('location'), origin).searchParams.get('request');
+  const cookies = session + '; ' + authorize.headers.get('set-cookie').split(';')[0];
+  const preview = await call('/api/consent?request=' + consentId, { headers: { cookie: cookies } });
+  assert.equal((await preview.json()).accounts[0].label, 'Pilot fixture');
+  const approved = await call(
+    '/api/consent',
+    post(
+      {
+        request: consentId,
+        decision: 'allow',
+        connections: [
+          { app_id: 'whatsapp', connection_id: 'alpha', permissions: ['messaging.read'] },
+        ],
+      },
+      cookies,
+    ),
+  );
+  const callback = new URL((await approved.json()).redirect);
+  assert.equal(callback.origin + callback.pathname, redirect);
+  assert.equal(callback.searchParams.get('state'), 'state');
+  const tokens = await (
+    await call('/oauth/token', {
+      method: 'POST',
+      body: new URLSearchParams({
+        client_id: client.client_id,
+        redirect_uri: redirect,
+        grant_type: 'authorization_code',
+        code: callback.searchParams.get('code'),
+        code_verifier: verifier,
+        resource: origin + '/mcp',
+      }),
+    })
+  ).json();
+  assert.ok(tokens.access_token);
+  const rpc = async (method, params = {}) =>
+    call('/mcp', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + tokens.access_token,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+  const listed = await (await rpc('tools/list')).json();
+  assert.deepEqual(listed.result.tools.map((tool) => tool.name).sort(), [
+    'list_inboxes',
+    'list_threads',
+    'read_thread',
+    'search_messages',
+  ]);
+  const inboxes = await (await rpc('tools/call', { name: 'list_inboxes', arguments: {} })).json();
+  assert.equal(inboxes.result.structuredContent.inboxes[0].label, 'Pilot fixture');
+  const grants = await (await call('/api/grants', { headers: { cookie: session } })).json();
+  assert.equal(
+    (
+      await call('/api/grants/' + grants.grants[0].id, {
+        method: 'DELETE',
+        headers: { origin, cookie: session },
+      })
+    ).status,
+    204,
+  );
+  assert.equal((await rpc('tools/list')).status, 401);
+  assert.equal((await call('/owner/sign-out', post({}, session))).status, 200);
+  assert.equal((await call('/owner/session', { headers: { cookie: session } })).status, 401);
+});

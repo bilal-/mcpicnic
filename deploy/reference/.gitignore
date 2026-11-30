@@ -1,0 +1,6 @@
+dist/
+dist-migrations/
+node_modules/
+.wrangler/
+wrangler.jsonc
+.dev.vars*

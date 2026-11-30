@@ -8,6 +8,12 @@ Google Forms collects the email address of the Google account you confirm when s
 
 You can ask us to withdraw your request or delete your response through [the project maintainer’s contact form](https://bilal.sh/#contact). Include the email you used for the request so we can locate it. Please keep email addresses and private messages out of public GitHub issues.
 
+## Signing in and authorizing an assistant
+
+The hosted pilot stores your approved Google address and binds it to Google's account identifier. For each assistant authorization, the hub stores your selected app connections, their display names and the exact permissions you approved. Sign-in sessions, authorization codes and assistant tokens are checked against stored digests. An assistant receives its own authorization and never receives your WhatsApp pairing credentials.
+
+You can inspect or revoke an assistant under **Assistant access** in your workspace. Signing out ends your browser session. Revoke the assistant separately when you want its access to end. Accounts and messages shared with an assistant are subject to that assistant provider's own data handling.
+
 ## Connecting a tool
 
 Pairing links a tool to MCPicnic. A separate grant controls which actions an assistant can take. For example, when an authorized assistant searches WhatsApp, the search goes to the connector and matching message excerpts may be returned to that assistant. Consider the contents of those excerpts when granting access. Your messaging provider and assistant handle data they receive under their own privacy policies.

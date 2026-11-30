@@ -8,6 +8,10 @@ Validate each manifest against [manifest.schema.json](manifest.schema.json) befo
 
 Registrations are operator-controlled. A manifest is descriptive metadata. Installing an adapter that handles credentials requires an explicit operator decision. Granting an assistant access cannot install code.
 
+## App connections and assistant access
+
+An app adapter manages accounts for one product. Use manifest kind `app` for new products. Draft 2 also accepts `inbox` for existing messaging adapters. A connection belongs to one member and one app adapter. An assistant authorization can cover several connections, and several authorizations can use the same connection. Revoking an assistant authorization preserves the app pairing. Unlinking an app connection ends access from every assistant to that connection. `list_inboxes` discovers messaging connections in the WhatsApp pilot. Future app types can register their own operations.
+
 ## Identity and capabilities
 
 A **connection** is one user's paired inbox account. A **grant** binds one user's assistant authorization to permissions on one or more of that user's connections. Two logins to the same assistant product may have separate grants. If the assistant vendor shares one authorization across multiple bots, the UI must describe that account-level scope.
@@ -23,6 +27,7 @@ The inbox manifest maps each tool name to **all** the capability IDs required to
 | Phase 1 tool | Required authority on the target connection | Behavior |
 | --- | --- | --- |
 | list_inboxes | At least one currently authorized and usable operation | The hub returns visible connections and their effective capability IDs. This discovery tool is reserved to the hub. |
+| list_threads | `messaging.read` | List conversations for one messaging account, including its self-chat. |
 | search_messages | `messaging.read` | Search the available history for one inbox. Return matches with opaque message and conversation IDs. |
 | read_thread | `messaging.read` | Return a page of messages for one conversation in one inbox. |
 | send_message | `messaging.send` | Send one text message to a known conversation. Require a caller-provided idempotency key. |
