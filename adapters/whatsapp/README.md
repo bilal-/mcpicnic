@@ -84,6 +84,8 @@ The hub registers phone-history, rich message, account administration, Status an
 
 For targeted phone history, the hub forwards `X-MCPicnic-Message-Read: 1` only with recent-message access on the same account. This lets the adapter use an eligible, unexpired native message reference as the starting point for a chat-specific request. A late reply must match a live request ID and its original grant session. A timeout does not identify which device or transport caused the delay.
 
+On the first page of a conversation, the hub sends `X-MCPicnic-History-Wait: 1` to `whatsapp_read_history`. An empty pending chat-specific read can wait up to nine seconds for the original request to complete. The status-only probe remains immediate.
+
 The hub requests content-free submission status on phone-history reads using `X-MCPicnic-History-Status: 1`. Scope and send status describe only the current grant’s temporary session. WhatsApp transport acknowledgements for incoming history notifications are handled by whatsmeow independently of permission checks on downloads.
 
 For a consented operator check, the trusted service can set `X-MCPicnic-History-Probe: start` on a single known chat read with both history-status and message-read headers. It returns just the chat request state, send status, scope and count of eligible cached messages. The `poll` form observes the same grant and chat until expiry without starting or retrying a request. Neither form returns message content, account IDs, chat IDs or participant names.

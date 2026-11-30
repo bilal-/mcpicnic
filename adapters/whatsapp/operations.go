@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -32,6 +33,7 @@ var denied = &opError{"access_denied", "A valid grant for this operation is requ
 
 type opInput struct {
 	historyProbe string
+	historyWait  time.Duration
 	actionInput
 	accountActionInput
 	feedInput
@@ -242,6 +244,13 @@ func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
 			err = denied
 		} else {
 			in.historyStatus = true
+		}
+	}
+	if values := r.Header.Values("X-MCPicnic-History-Wait"); len(values) > 0 {
+		if op != "whatsapp_read_history" || len(values) != 1 || values[0] != "1" {
+			err = denied
+		} else {
+			in.historyWait = 9 * time.Second
 		}
 	}
 	if values := r.Header.Values("X-MCPicnic-History-Probe"); len(values) > 0 {

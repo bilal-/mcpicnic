@@ -14,6 +14,7 @@ async function whatsappRequest(env, subject, path, fetcher, grant, body, access 
   if (grant) headers['X-MCPicnic-Grant'] = grant;
   if (access.directoryCapability) headers['X-MCPicnic-Directory-Capability'] = access.directoryCapability;
   const operation = path.split('/').at(-1);
+  if (operation === 'whatsapp_read_history' && !body?.cursor) headers['X-MCPicnic-History-Wait'] = '1';
   if (['whatsapp_read_history','whatsapp_search_history','whatsapp_list_history_chats'].includes(operation))
     headers['X-MCPicnic-History-Status'] = '1';
   if (access.messageRead && ['whatsapp_list_observed_pins', 'whatsapp_read_history', 'whatsapp_request_older_history'].includes(operation))

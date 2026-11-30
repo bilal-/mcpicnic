@@ -187,18 +187,26 @@ async function toolRequest(call, req, env, grant, fetcher) {
       execute(env, grant, row, 'whatsapp_list_groups', directoryArgs, fetcher, access)));
   }
   const phoneName = row.app_id === 'whatsapp' && phoneReads.get(params.name);
+  async function mayReturnHistory(operation) {
+    if (!(await authorized(req, env))) return false;
+    const latest = await currentConnection();
+    const allowed = latest ? JSON.parse(latest.permissions) : [];
+    const needed = [...row.operations.get(params.name).required, ...row.operations.get(operation).required];
+    if (directory.capability) needed.push(directory.capability);
+    if (operation === 'whatsapp_read_history' && access.messageRead) needed.push('messaging.read');
+    return needed.every(id => allowed.includes(id));
+  }
+  async function callHistory(operation, phoneArgs) {
+    // A recent-index read may precede this call. The phone can then take seconds to reply.
+    if (!(await mayReturnHistory(operation))) return failure('access_denied');
+    const result = await execute(env, grant, row, operation, phoneArgs, fetcher, access);
+    if (operation === 'whatsapp_read_history' && !(await mayReturnHistory(operation))) return failure('access_denied');
+    return result;
+  }
+  if (row.app_id === 'whatsapp' && params.name === 'whatsapp_read_history')
+    return rpcResult(call.id, await callHistory(params.name, args));
   if (phoneName && row.operations.has(phoneName) && row.operations.get(phoneName).required.every(id => effective.includes(id))) {
-    const callPhone = async phoneArgs => {
-      // The recent-index call may have been in flight while the grant was revoked or narrowed.
-      if (!(await authorized(req, env))) return failure('access_denied');
-      const latest = await currentConnection();
-      const allowed = latest ? JSON.parse(latest.permissions) : [];
-      if (![...row.operations.get(params.name).required, ...row.operations.get(phoneName).required,
-        ...(directory.capability ? [directory.capability] : [])].every(id => allowed.includes(id)))
-        return failure('access_denied');
-      return execute(env, grant, row, phoneName, phoneArgs, fetcher, access);
-    };
-    return rpcResult(call.id, await readWithHistory(params.name, args, callRequested, callPhone, groupsAllowed));
+    return rpcResult(call.id, await readWithHistory(params.name, args, callRequested, phoneArgs => callHistory(phoneName, phoneArgs), groupsAllowed));
   }
   if (phoneName && args.cursor?.startsWith('phone:')) return rpcResult(call.id, failure('access_denied'));
   return rpcResult(call.id, await callRequested());

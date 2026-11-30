@@ -26,6 +26,7 @@ type historicalChat struct {
 	jid types.JID
 }
 type historySession struct {
+	readers                           chan struct{}
 	accountSend                       *historySendAttempt
 	pairOpened                        map[string]bool
 	offerJobs                         int
@@ -137,6 +138,16 @@ func isHistoryOperation(op string) bool {
 	}
 	return false
 }
+
+// Called with the device history lock held whenever new data or invalidation
+// could change an outstanding read. Waiters recheck their own chat and grant.
+func (s *historySession) wakeReaders() {
+	if s.readers != nil {
+		close(s.readers)
+		s.readers = nil
+	}
+}
+
 func (d *whatsappDevice) clearHistory() {
 	h := &d.historical
 	h.mu.Lock()
@@ -147,6 +158,7 @@ func (d *whatsappDevice) clearHistoryLocked() {
 	h := &d.historical
 	d.stopPairOffersLocked()
 	for _, s := range h.sessions {
+		s.wakeReaders()
 		s.timer.Stop()
 	}
 	for _, f := range h.flights {
@@ -162,6 +174,7 @@ func (d *whatsappDevice) expireHistoryLocked(grant string, s *historySession) {
 		return
 	}
 	delete(h.sessions, grant)
+	s.wakeReaders()
 	s.expired = true
 	s.timer.Stop()
 	for id, f := range h.flights {
@@ -410,6 +423,7 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 			if earlier != nil {
 				if s.older[chatID] == earlier && earlier.attempts == seq && earlier.state == "pending" {
 					earlier.state = "failed"
+					s.wakeReaders()
 					earlier.until = d.archive.now().Add(15 * time.Second)
 				}
 			} else if s.seq == seq && s.state == "pending" {
@@ -448,16 +462,52 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 			onFailure()
 		}
 	}
+	return d.historyResponse(ctx, s, grant, op, in, originalChat)
+}
+
+// Wait on cache changes only. Re-entering executeHistory here could send a
+// second request, consume an offer or create a new session after revocation.
+func (d *whatsappDevice) historyResponse(ctx context.Context, s *historySession, grant, op string, in opInput, originalChat string) (any, error) {
+	h := &d.historical
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.sessions[grant] != s || !d.archive.now().Before(s.expires) {
-		return nil, unavailable
+	deadline := time.Now().Add(in.historyWait)
+	for {
+		if ctx.Err() != nil || h.sessions[grant] != s || !d.archive.now().Before(s.expires) {
+			return nil, unavailable
+		}
+		if in.historyProbe != "" {
+			return probeChatHistory(s, in, d.archive.now()), nil
+		}
+		page, err := d.historyResult(s, grant, op, in)
+		if err != nil || in.historyWait == 0 || op != "whatsapp_read_history" || in.Cursor != "" {
+			return page, err
+		}
+		chat := s.resolveChat(in.Conversation, in.directoryAltID)
+		if s.blockedChats[originalChat] || s.blockedChats[in.directoryAltID] || s.blockedChats[chat] || s.blockedChats[in.Conversation] {
+			return nil, missing
+		}
+		texts := page.(historicalTexts)
+		remaining := time.Until(deadline)
+		if len(texts.Messages) != 0 || texts.State != "pending" || s.older[chat] == nil || remaining <= 0 {
+			return page, nil
+		}
+		if s.readers == nil {
+			s.readers = make(chan struct{})
+		}
+		changed := s.readers
+		h.mu.Unlock()
+		timer := time.NewTimer(remaining)
+		select {
+		case <-changed:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+		timer.Stop()
+		h.mu.Lock()
 	}
-	if in.historyProbe == "start" {
-		return probeChatHistory(s, in, d.archive.now()), nil
-	}
-	return d.historyResult(s, grant, op, in)
 }
+
 func (d *whatsappDevice) historyResult(s *historySession, grant, op string, in opInput) (any, error) {
 	in.Conversation = s.resolveChat(in.Conversation, in.directoryAltID)
 	state := historyState{"partial", s.state}
@@ -529,6 +579,7 @@ func (d *whatsappDevice) historyResult(s *historySession, grant, op string, in o
 	return out, nil
 }
 func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.HistorySync, onlyChat string) {
+	defer s.wakeReaders()
 	for _, c := range blob.GetConversations() {
 		if s.expired {
 			return
@@ -682,6 +733,7 @@ func (d *whatsappDevice) removeHistoricalChat(s *historySession, id string) {
 		delete(s.details.chats, id)
 	}
 	s.blockedChats[id] = true
+	s.wakeReaders()
 	delete(s.chats, id)
 	for mid, t := range s.texts {
 		if t.row.Conversation == id {

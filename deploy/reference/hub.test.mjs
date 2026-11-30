@@ -58,6 +58,7 @@ async function setup(t, respond) {
       connection,
       args,
       directoryCapability: headers.get('X-MCPicnic-Directory-Capability'),
+      historyWait: headers.get('X-MCPicnic-History-Wait'),
       messageRead: headers.get('X-MCPicnic-Message-Read')
     });
     const custom = await respond?.(name, args, connection);
@@ -921,4 +922,30 @@ test('a cached thread read reports which request WhatsApp acknowledged, includin
   assert.match(await read(), /specific chat.*acknowledged.*does not confirm a reply/);
   scope = 'account';
   assert.match(await read(), /account-wide snapshot.*No chat-specific request/);
+});
+
+test('delayed WhatsApp history returns three texts in one cached tool call and checks access again before release', async t => {
+  const messages = [3, 2, 1].map(n => ({
+    message_id: 'old' + n, conversation_id: 'group', sender: 'Fixture',
+    timestamp: '2026-10-01T12:00:0' + n + 'Z', text: 'Earlier text ' + n
+  }));
+  let narrow = false;
+  const s = await setup(t, async name => {
+    if (name !== 'whatsapp_read_history') return;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    if (narrow) await s.db.prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?')
+      .bind(JSON.stringify(['messaging.read']), 'a1').run();
+    return Response.json({messages, history_coverage:'partial', sync_state:'received', request_scope:'chat', send_status:'acknowledged'});
+  });
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1','messaging.read','whatsapp.history_read')]);
+  const read = async () => (await (await s.rpc(grant.access_token, 'tools/call', {
+    name:'read_thread', arguments:{connection_id:'a1', conversation_id:'group', cursor:'phone:', limit:3}
+  })).json()).result;
+  assert.deepEqual((await read()).structuredContent.messages, messages);
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].historyWait, '1');
+  narrow = true;
+  const restricted = await read();
+  assert.equal(JSON.parse(restricted.content[0].text).code, 'access_denied');
+  assert.equal(restricted.structuredContent, undefined);
 });
