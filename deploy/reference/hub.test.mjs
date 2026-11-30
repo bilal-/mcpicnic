@@ -624,7 +624,7 @@ test('coverage describes connector limits and per-account access without reading
   assert.equal(byId(read, 'groups').support, 'supported');
   assert.deepEqual(byId(groups, 'groups').allowed_operations, ['whatsapp_list_groups']);
   assert.deepEqual(byId(groups, 'read_text').allowed_operations, []);
-  for (const id of ['old_history', 'media']) {
+  for (const id of ['old_history', 'media', 'community_groups', 'quoted_replies', 'reactions', 'polls', 'channels', 'calls']) {
     assert.equal(byId(read, id).support, 'unavailable');
     assert.deepEqual(byId(read, id).allowed_operations, []);
   }

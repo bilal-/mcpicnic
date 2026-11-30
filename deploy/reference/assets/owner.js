@@ -158,6 +158,15 @@ async function consent() {
       );
       group.append(label);
     }
+    if (!group.disabled && permissions.length > 1) {
+      const selectAll = document.createElement('button');
+      selectAll.type = 'button';
+      selectAll.textContent = 'Select all available actions';
+      selectAll.onclick = () => {
+        for (const input of group.querySelectorAll('input')) input.checked = true;
+      };
+      title.after(selectAll);
+    }
     holder.append(group);
   }
   if (!holder.querySelector('fieldset:not(:disabled)'))

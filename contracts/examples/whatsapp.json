@@ -6,11 +6,11 @@
   "capabilities": {
     "messaging.read": {
       "label": "Read messages",
-      "description": "Search messages and read conversations in this inbox."
+      "description": "Search and read ordinary texts indexed by this connector. Earlier phone history is unavailable."
     },
     "messaging.send": {
       "label": "Send messages",
-      "description": "Send messages and replies from this inbox."
+      "description": "Send plain text to a known chat. Quoted replies and attachments are unavailable."
     },
     "whatsapp.groups_read": {
       "label": "List joined groups",
@@ -66,7 +66,20 @@
     {"id": "message_pins", "label": "Pinned messages", "support": "partial", "detail": "A five-minute watch observes new, time-bounded message pins in one known chat. Returns up to 16 opaque IDs and timestamps. With message read access on this account, a pin target ID can match a locally indexed message. Earlier pins and pinned message text are unavailable from this tool.", "operations": ["whatsapp_list_observed_pins"]},
     {"id": "status_updates", "label": "WhatsApp Status updates", "support": "partial", "detail": "A five-minute watch observes new plain-text WhatsApp Status activity. Returns up to 16 anonymous IDs and timestamps. The Status feed, text, senders, media and posting are unavailable.", "operations": ["whatsapp_list_status_activity"]},
     {"id": "receipts", "label": "Message receipts", "support": "partial", "detail": "One lookup starts or renews a five-minute watch for one outgoing message on this grant. After expiry a new window starts. A group receipt means at least one recipient. Unknown does not mean unread.", "operations": ["get_message_receipt"]},
-    {"id": "media", "label": "Media and attachments", "support": "unavailable", "detail": "The connector does not read, download or send images, audio, videos or documents.", "operations": []}
+    {"id": "media", "label": "Media and attachments", "support": "unavailable", "detail": "The connector does not read, download or send images, audio, videos or documents.", "operations": []},
+    {"id": "community_groups", "label": "Community subgroups", "support": "unavailable", "detail": "Listing community names does not list child groups, announcement chats or their membership.", "operations": []},
+    {"id": "group_members", "label": "Group participants and roles", "support": "unavailable", "detail": "Participant lists and admin roles are unavailable.", "operations": []},
+    {"id": "group_management", "label": "Group management", "support": "unavailable", "detail": "Creating groups, joining or leaving, changing settings, and managing members or invite links are unavailable.", "operations": []},
+    {"id": "quoted_replies", "label": "Quoted replies and forwarding", "support": "unavailable", "detail": "Sending standalone text is supported. Quoting a particular message, forwarding it or retrieving quoted context is unavailable.", "operations": []},
+    {"id": "reactions", "label": "Reactions", "support": "unavailable", "detail": "Reading, adding and removing emoji reactions are unavailable.", "operations": []},
+    {"id": "message_changes", "label": "Editing and deleting messages", "support": "unavailable", "detail": "The assistant cannot edit, revoke or delete messages. An observed edit or deletion can remove an indexed text.", "operations": []},
+    {"id": "polls", "label": "Polls and votes", "support": "unavailable", "detail": "Creating polls, voting and reading results are unavailable.", "operations": []},
+    {"id": "chat_organization", "label": "Organizing chats and messages", "support": "unavailable", "detail": "Starring, marking unread, muting, archiving or pinning items and listing starred messages are unavailable.", "operations": []},
+    {"id": "channels", "label": "WhatsApp Channels", "support": "unavailable", "detail": "Listing followed channels, reading updates, following channels and reacting to posts are unavailable.", "operations": []},
+    {"id": "presence", "label": "Presence and typing", "support": "unavailable", "detail": "Online presence, typing indicators and last-seen information are unavailable.", "operations": []},
+    {"id": "privacy_controls", "label": "Privacy and block settings", "support": "unavailable", "detail": "The assistant cannot change account privacy preferences, blocked contacts or disappearing-message timers.", "operations": []},
+    {"id": "rich_messages", "label": "Other message types", "support": "unavailable", "detail": "Stickers, locations, contact cards, events and interactive messages are unavailable.", "operations": []},
+    {"id": "calls", "label": "Voice and video calls", "support": "unavailable", "detail": "Call history, starting or answering calls and voice or video streaming are unavailable.", "operations": []}
   ],
   "pairing_methods": ["qr"]
 }
