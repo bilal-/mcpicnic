@@ -49,11 +49,11 @@ func TestHistoryReplyFailureIsScopedAndRedeliveryCanRecover(t *testing.T) {
 				}
 				time.Sleep(5 * time.Millisecond)
 			}
-			if read("other").State != "pending" || peer.receipts != 0 {
-				t.Fatal("failure affected another grant or acknowledged unreadable history")
+			if read("other").State != "pending" {
+				t.Fatal("failure affected another grant")
 			}
 			d.observeHistory(t.Context(), historyNotification(t, d, "peer-1", "chunk", snapshot))
-			if read("first").State != "received" || peer.receipts != 1 {
+			if read("first").State != "received" {
 				t.Fatal("valid redelivery did not recover")
 			}
 			later := historyNotification(t, d, "peer-1", "later", snapshot)
@@ -63,5 +63,34 @@ func TestHistoryReplyFailureIsScopedAndRedeliveryCanRecover(t *testing.T) {
 				t.Fatal("a later failure erased a successful reply")
 			}
 		})
+	}
+}
+
+func TestHistoryNotificationWithOptionalProtocolType(t *testing.T) {
+	d, _ := historyFixture(t)
+	q := opInput{Limit: 5}
+	read := func() historicalThreads {
+		return historyCall(t, d, "grant", "whatsapp_list_history_chats", q).(historicalThreads)
+	}
+	if read().State != "pending" {
+		t.Fatal("expected a pending phone request")
+	}
+	snapshot := &waHistorySync.HistorySync{SyncType: waHistorySync.HistorySync_RECENT_CONVERSATIONS_ON_DEMAND.Enum()}
+	event := historyNotification(t, d, "peer-1", "chunk", snapshot)
+	event.Message.ProtocolMessage.Type = waE2E.ProtocolMessage_REVOKE.Enum()
+	d.observeHistory(t.Context(), event)
+	if read().State != "pending" {
+		t.Fatal("accepted a history payload with an explicitly conflicting protocol type")
+	}
+	event.Message.ProtocolMessage.Type = nil
+	event.Info.IsFromMe = false
+	d.observeHistory(t.Context(), event)
+	if read().State != "pending" {
+		t.Fatal("accepted a history notification from a foreign sender")
+	}
+	event.Info.IsFromMe = true
+	d.observeHistory(t.Context(), event)
+	if read().State != "received" {
+		t.Fatal("correlated history with an omitted protocol type was discarded")
 	}
 }

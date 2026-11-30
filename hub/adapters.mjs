@@ -13,7 +13,10 @@ async function whatsappRequest(env, subject, path, fetcher, grant, body, access 
   };
   if (grant) headers['X-MCPicnic-Grant'] = grant;
   if (access.directoryCapability) headers['X-MCPicnic-Directory-Capability'] = access.directoryCapability;
-  if (access.messageRead && ['whatsapp_list_observed_pins', 'whatsapp_read_history', 'whatsapp_request_older_history'].includes(path.split('/').at(-1)))
+  const operation = path.split('/').at(-1);
+  if (['whatsapp_read_history','whatsapp_search_history','whatsapp_list_history_chats'].includes(operation))
+    headers['X-MCPicnic-History-Status'] = '1';
+  if (access.messageRead && ['whatsapp_list_observed_pins', 'whatsapp_read_history', 'whatsapp_request_older_history'].includes(operation))
     headers['X-MCPicnic-Message-Read'] = '1';
   if (body) headers['Content-Type'] = 'application/json';
   return fetcher(new URL(path, upstream), {

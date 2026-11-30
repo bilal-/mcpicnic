@@ -31,10 +31,12 @@ var (
 var denied = &opError{"access_denied", "A valid grant for this operation is required.", 403}
 
 type opInput struct {
+	historyProbe string
 	actionInput
 	accountActionInput
 	feedInput
 	shareReadIDs                           bool
+	historyStatus                          bool
 	MessageID                              string
 	directoryCap, directoryJID             string
 	directoryAltID                         string
@@ -233,6 +235,20 @@ func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
 			err = denied
 		} else {
 			in.shareReadIDs = true
+		}
+	}
+	if values := r.Header.Values("X-MCPicnic-History-Status"); len(values) > 0 {
+		if (op != "whatsapp_read_history" && op != "whatsapp_list_history_chats" && op != "whatsapp_search_history") || len(values) != 1 || values[0] != "1" {
+			err = denied
+		} else {
+			in.historyStatus = true
+		}
+	}
+	if values := r.Header.Values("X-MCPicnic-History-Probe"); len(values) > 0 {
+		if op != "whatsapp_read_history" || !in.shareReadIDs || !in.historyStatus || in.Conversation == "" || in.Cursor != "" || len(values) != 1 || (values[0] != "start" && values[0] != "poll") {
+			err = denied
+		} else {
+			in.historyProbe = values[0]
 		}
 	}
 	var result any

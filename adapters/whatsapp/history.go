@@ -26,6 +26,7 @@ type historicalChat struct {
 	jid types.JID
 }
 type historySession struct {
+	accountSend                       *historySendAttempt
 	pairOpened                        map[string]bool
 	offerJobs                         int
 	phoneFailed                       bool
@@ -47,6 +48,7 @@ type historySession struct {
 	bytes                             int
 }
 type olderRequest struct {
+	send          *historySendAttempt
 	attempts      int
 	anchor, state string
 	until         time.Time
@@ -56,13 +58,74 @@ type historyState struct {
 	Coverage string `json:"history_coverage"`
 	State    string `json:"sync_state"`
 }
+
+// Each outbound attempt gets its own state so a late send completion cannot
+// overwrite the status of a newer retry or a different grant.
+type historySendAttempt struct {
+	status string // protected by deviceHistory.mu
+}
+
+type historyDiagnostics struct {
+	RequestScope string `json:"request_scope,omitempty"`
+	SendStatus   string `json:"send_status,omitempty"`
+}
+
+func (s *historySession) diagnostics(in opInput) historyDiagnostics {
+	if !in.historyStatus {
+		return historyDiagnostics{}
+	}
+	if request := s.older[in.Conversation]; request != nil && request.send != nil {
+		return historyDiagnostics{"chat", request.send.status}
+	}
+	if s.accountSend != nil {
+		return historyDiagnostics{"account", s.accountSend.status}
+	}
+	return historyDiagnostics{"none", "not_sent"}
+}
+
+// The trusted service can exercise one approved chat request without
+// returning a message, a chat identifier, or a participant to the operator.
+type historyProbeResult struct {
+	historyDiagnostics
+	State string `json:"sync_state"`
+	Count int    `json:"count"`
+}
+
+// Caller holds the history lock. This operation does not update any session,
+// arm a timer, consume a pairing offer, or schedule an initial or retry send.
+func probeChatHistory(s *historySession, in opInput, now time.Time) historyProbeResult {
+	result := historyProbeResult{historyDiagnostics: historyDiagnostics{"none", "not_sent"}, State: "not_requested"}
+	if s == nil || !now.Before(s.expires) || s.expired {
+		return result
+	}
+	chat := s.resolveChat(in.Conversation, in.directoryAltID)
+	if s.blockedChats[in.Conversation] || s.blockedChats[chat] || s.blockedChats[in.directoryAltID] {
+		return result
+	}
+	for _, item := range s.texts {
+		if item.row.Conversation == chat {
+			result.Count++
+		}
+	}
+	if request := s.older[chat]; request != nil && request.send != nil {
+		result.historyDiagnostics = historyDiagnostics{"chat", request.send.status}
+		result.State = request.state
+		if result.State == "pending" && !now.Before(request.until) {
+			result.State = "timed_out"
+		}
+	}
+	return result
+}
+
 type historicalTexts struct {
 	historyState
+	historyDiagnostics
 	Messages []message `json:"messages"`
 	Cursor   string    `json:"next_cursor,omitempty"`
 }
 type historicalThreads struct {
 	historyState
+	historyDiagnostics
 	Threads []thread `json:"threads"`
 	Cursor  string   `json:"next_cursor,omitempty"`
 }
@@ -184,6 +247,12 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 	if op == "whatsapp_history_details" {
 		return d.executeHistoryDetails(ctx, grant, in)
 	}
+	h := &d.historical
+	if in.historyProbe == "poll" {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return probeChatHistory(h.sessions[grant], in, d.archive.now()), nil
+	}
 	var indexed *types.MessageInfo
 	targeted := op == "whatsapp_request_older_history" || op == "whatsapp_read_history"
 	if targeted && in.Cursor == "" && in.shareReadIDs {
@@ -193,9 +262,12 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 			return nil, unavailable
 		}
 	}
-	h := &d.historical
 	now := d.archive.now()
 	h.mu.Lock()
+	if in.historyProbe == "start" && indexed == nil && h.sessions[grant] == nil {
+		h.mu.Unlock()
+		return probeChatHistory(nil, in, now), nil
+	}
 	s, newSession, err := d.historySessionLocked(grant, now)
 	if err != nil {
 		h.mu.Unlock()
@@ -208,6 +280,9 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 	if targeted && (s.blockedChats[originalChat] || s.blockedChats[in.directoryAltID] || s.blockedChats[in.Conversation] ||
 		(indexed != nil && s.blockedChats[d.archive.threadID(indexed.Chat.String())])) {
 		defer h.mu.Unlock()
+		if in.historyProbe != "" {
+			return probeChatHistory(nil, in, now), nil
+		}
 		if op == "whatsapp_request_older_history" {
 			return nil, missing
 		}
@@ -215,10 +290,16 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 		if err != nil {
 			return nil, err
 		}
-		return historicalTexts{historyState: page.(historicalTexts).historyState, Messages: []message{}}, nil
+		masked := historicalTexts{historyState: page.(historicalTexts).historyState, Messages: []message{}}
+		if in.historyStatus {
+			masked.historyDiagnostics = historyDiagnostics{"none", "not_sent"}
+		}
+		return masked, nil
 	}
-	d.consumeOfferedHistoryLocked(grant, s)
-	if s.state == "pending" && !now.Before(s.pendingUntil) {
+	if in.historyProbe == "" {
+		d.consumeOfferedHistoryLocked(grant, s)
+	}
+	if in.historyProbe == "" && s.state == "pending" && !now.Before(s.pendingUntil) {
 		s.state = "timed_out"
 		s.retryAfter = now.Add(15 * time.Second)
 	}
@@ -235,7 +316,11 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 	}
 	var anchor *types.MessageInfo
 	if targeted && in.Cursor == "" {
-		anchor = s.chatHistoryAnchor(in.Conversation, op, indexed)
+		anchorOp := op
+		if in.historyProbe == "start" {
+			anchorOp = "whatsapp_request_older_history"
+		}
+		anchor = s.chatHistoryAnchor(in.Conversation, anchorOp, indexed)
 	}
 	if anchor != nil {
 		chatID = in.Conversation
@@ -244,6 +329,10 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 			in.Conversation = chatID
 		}
 		previous := s.older[chatID]
+		if in.historyProbe == "start" && (previous != nil || len(s.older) >= 16) {
+			defer h.mu.Unlock()
+			return probeChatHistory(s, in, now), nil
+		}
 		if previous != nil && previous.state == "pending" && !now.Before(previous.until) {
 			previous.state = "timed_out"
 			previous.until = now.Add(15 * time.Second)
@@ -281,6 +370,9 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 			typ = waE2E.HistorySyncType_ON_DEMAND
 			purpose = "history-older:" + chatID
 		}
+	} else if in.historyProbe == "start" {
+		defer h.mu.Unlock()
+		return probeChatHistory(s, in, now), nil
 	} else if in.Cursor == "" && !(targeted && s.older[in.Conversation] != nil) && (newSession || (s.seq == 0 && s.state != "received") || retry) {
 		request = recentHistoryRequest()
 		typ = waE2E.HistorySyncType_RECENT_CONVERSATIONS_ON_DEMAND
@@ -297,6 +389,15 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 	seq := s.seq
 	if earlier != nil {
 		seq = earlier.attempts
+	}
+	var attempt *historySendAttempt
+	if request != nil {
+		attempt = &historySendAttempt{status: "not_sent"}
+		if earlier != nil {
+			earlier.send = attempt
+		} else {
+			s.accountSend = attempt
+		}
 	}
 	h.mu.Unlock()
 	if request != nil {
@@ -319,7 +420,7 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 				s.retryAfter = d.archive.now().Add(15 * time.Second)
 			}
 		}
-		err = d.requestHistorySnapshot(ctx, grant, purpose, request, typ, func(blob *waHistorySync.HistorySync) {
+		err = d.sendHistorySnapshot(ctx, grant, purpose, request, typ, func(blob *waHistorySync.HistorySync) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			if h.sessions[grant] != s || !d.archive.now().Before(s.expires) || earlier != nil && s.older[chatID] != earlier {
@@ -331,15 +432,29 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 			} else {
 				s.state = "received"
 			}
-		}, onFailure)
+		}, onFailure, func() {
+			h.mu.Lock()
+			attempt.status = "sending"
+			h.mu.Unlock()
+		})
+		h.mu.Lock()
+		if err == nil {
+			attempt.status = "acknowledged"
+		} else if attempt.status == "sending" {
+			attempt.status = "unconfirmed"
+		}
+		h.mu.Unlock()
 		if err != nil {
 			onFailure()
 		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.sessions[grant] != s {
+	if h.sessions[grant] != s || !d.archive.now().Before(s.expires) {
 		return nil, unavailable
+	}
+	if in.historyProbe == "start" {
+		return probeChatHistory(s, in, d.archive.now()), nil
 	}
 	return d.historyResult(s, grant, op, in)
 }
@@ -365,7 +480,7 @@ func (d *whatsappDevice) historyResult(s *historySession, grant, op string, in o
 		return nil, invalid
 	}
 	if op == "whatsapp_list_history_chats" {
-		out := historicalThreads{historyState: state, Threads: []thread{}}
+		out := historicalThreads{historyState: state, historyDiagnostics: s.diagnostics(in), Threads: []thread{}}
 		list := make([]thread, 0, len(s.chats))
 		for _, c := range s.chats {
 			if c.ID > p.ID {
@@ -381,7 +496,7 @@ func (d *whatsappDevice) historyResult(s *historySession, grant, op string, in o
 		return out, nil
 	}
 
-	out := historicalTexts{historyState: state, Messages: []message{}}
+	out := historicalTexts{historyState: state, historyDiagnostics: s.diagnostics(in), Messages: []message{}}
 	list := []historicalText{}
 	query := strings.ToLower(in.Query)
 	for _, t := range s.texts {

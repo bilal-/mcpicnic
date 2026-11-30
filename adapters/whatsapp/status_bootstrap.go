@@ -24,7 +24,7 @@ func (d *whatsappDevice) offerStatusBundle(e *events.Message) bool {
 	if e == nil || e.Message == nil {
 		return false
 	}
-	n := e.Message.GetProtocolMessage().GetHistorySyncNotification()
+	n := historyNotificationPayload(e.Message.GetProtocolMessage())
 	if n == nil || n.SyncType == nil || n.GetSyncType() != waE2E.HistorySyncType_INITIAL_STATUS_V3 {
 		return false
 	}

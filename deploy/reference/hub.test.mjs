@@ -907,3 +907,18 @@ test('a phone-history call can use an indexed message as an anchor only with rec
     assert.equal(s.calls.at(-1).messageRead,header);
   }
 });
+
+test('a cached thread read reports which request WhatsApp acknowledged, including account fallback', async t => {
+  let scope = 'chat';
+  const s = await setup(t, name => name === 'whatsapp_read_history' ? Response.json({
+    messages: [], history_coverage: 'partial', sync_state: 'pending',
+    request_scope: scope, send_status: 'acknowledged'
+  }) : undefined);
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', 'messaging.read', 'whatsapp.history_read')]);
+  const read = async () => (await (await s.rpc(grant.access_token, 'tools/call', {
+    name: 'read_thread', arguments: {connection_id: 'a1', conversation_id: 'one', cursor: 'phone:'}
+  })).json()).result.structuredContent.history_note;
+  assert.match(await read(), /specific chat.*acknowledged.*does not confirm a reply/);
+  scope = 'account';
+  assert.match(await read(), /account-wide snapshot.*No chat-specific request/);
+});

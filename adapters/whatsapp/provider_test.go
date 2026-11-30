@@ -34,6 +34,9 @@ func TestDeviceRegistersWithFixedName(t *testing.T) {
 	}
 	defer dev.Close()
 	c := dev.(*whatsappDevice).client
+	if !c.ManualHistorySyncDownload || c.DisableManualHistorySyncReceipt {
+		t.Fatal("manual, consent-scoped history download requires SDK transport acknowledgements")
+	}
 	p := c.Store.GetClientPayload()
 	var props waCompanionReg.DeviceProps
 	if err := proto.Unmarshal(p.GetDevicePairingData().GetDeviceProps(), &props); err != nil {

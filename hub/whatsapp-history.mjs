@@ -68,6 +68,15 @@ export async function readWithHistory(name, args, callRecent, callPhone, groupsA
   const id = name === 'list_threads' ? 'conversation_id' : 'message_id';
   const seen = new Set(rows.map(item => item[id]));
   const guidance = [];
+  if (page.request_scope === 'chat') guidance.push('MCPicnic used a known WhatsApp message to request earlier messages in this specific chat.');
+  if (page.request_scope === 'account') guidance.push(name === 'read_thread'
+    ? 'This lookup used the account-wide snapshot. No chat-specific request is shown for this conversation.'
+    : 'This lookup used the account-wide snapshot.');
+  if (page.request_scope === 'none') guidance.push('No phone request is associated with this result.');
+  if (page.send_status === 'acknowledged' && page.sync_state !== 'received') guidance.push('WhatsApp acknowledged the request at its server. This acknowledgement does not confirm a reply from the phone.');
+  if (page.send_status === 'unconfirmed') guidance.push('MCPicnic could not confirm that WhatsApp accepted the request.');
+  if (page.send_status === 'sending') guidance.push('The adapter is still submitting the request.');
+
   if (page.sync_state !== 'received' && name === 'list_threads') {
     guidance.push('If recent messages have arrived in a known chat, use read_thread on that conversation with cursor "phone:" to request earlier messages for that chat.');
     if (groupsAllowed) guidance.push('To see joined group names now, use list_threads with cursor "groups:". Report them as group memberships.');

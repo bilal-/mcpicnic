@@ -63,8 +63,9 @@ func openDevice(ctx context.Context, dir string) (device, error) {
 	client := whatsmeow.NewClient(session, waLog.Noop)
 	client.PrePairCallback = func(types.JID, string, string) bool { return ctx.Err() == nil }
 	client.BackgroundEventCtx = ctx
+	// whatsmeow acknowledges delivery of authenticated history notifications.
+	// MCPicnic downloads their contents only after a scoped history request.
 	client.ManualHistorySyncDownload = true
-	client.DisableManualHistorySyncReceipt = true
 	history, err := openArchive(ctx, dir)
 	if err != nil {
 		container.Close()

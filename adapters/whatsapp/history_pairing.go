@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
-	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -107,7 +106,6 @@ func (d *whatsappDevice) consumeOfferedHistoryLocked(grant string, s *historySes
 				defer func() { <-historyDownloadSlots }()
 			case <-ctx.Done():
 			}
-			var ok bool
 			if ctx.Err() == nil {
 				blob, err := decodeHistoryChunk(ctx, peer, n)
 				if err == nil && blob.SyncType != nil && int32(blob.GetSyncType()) == int32(n.GetSyncType()) {
@@ -117,7 +115,6 @@ func (d *whatsappDevice) consumeOfferedHistoryLocked(grant string, s *historySes
 						d.mergeHistory(s, blob, "")
 						if !s.expired {
 							s.state = "received"
-							ok = true
 						}
 					}
 					h.mu.Unlock()
@@ -130,9 +127,7 @@ func (d *whatsappDevice) consumeOfferedHistoryLocked(grant string, s *historySes
 				s.retryAfter = d.archive.now().Add(15 * time.Second)
 			}
 			h.mu.Unlock()
-			if ok && ctx.Err() == nil {
-				_ = peer.SendProtocolMessageReceipt(ctx, id, types.ReceiptTypeHistorySync)
-			}
+
 		}()
 	}
 }

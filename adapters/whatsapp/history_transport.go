@@ -32,7 +32,6 @@ type historyPeer interface {
 	GenerateMessageID() types.MessageID
 	SendMessage(context.Context, types.JID, *waE2E.Message, ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error)
 	DownloadToFile(context.Context, whatsmeow.DownloadableMessage, whatsmeow.File) error
-	SendProtocolMessageReceipt(context.Context, types.MessageID, types.ReceiptType) error
 }
 
 type historyFlight struct {
@@ -81,6 +80,10 @@ func recentHistoryRequest() *waE2E.Message {
 // snapshot. The outbound peer stanza ID binds replies to the exact grant and
 // purpose, even if the phone returns an old response after another grant starts.
 func (d *whatsappDevice) requestHistorySnapshot(ctx context.Context, grant, purpose string, msg *waE2E.Message, typ waE2E.HistorySyncType, accept func(*waHistorySync.HistorySync), failed func()) error {
+	return d.sendHistorySnapshot(ctx, grant, purpose, msg, typ, accept, failed, nil)
+}
+
+func (d *whatsappDevice) sendHistorySnapshot(ctx context.Context, grant, purpose string, msg *waE2E.Message, typ waE2E.HistorySyncType, accept func(*waHistorySync.HistorySync), failed, sending func()) error {
 	peer := d.historyPeer()
 	identity := d.self.Load()
 	if peer == nil || identity == nil || identity.jid.IsEmpty() || grant == "" || purpose == "" || accept == nil || failed == nil {
@@ -128,6 +131,9 @@ func (d *whatsappDevice) requestHistorySnapshot(ctx context.Context, grant, purp
 	h.mu.Unlock()
 	// SendPeerMessage uses the same destination and Peer flag. Supplying our
 	// stanza ID explicitly lets us register the callback before the phone replies.
+	if sending != nil {
+		sending()
+	}
 	_, err := peer.SendMessage(ctx, identity.jid.ToNonAD(), msg, whatsmeow.SendRequestExtra{ID: id, Peer: true, Timeout: 10 * time.Second})
 	if err != nil {
 		d.finishHistoryFlight(id, f)
@@ -191,8 +197,10 @@ func (d *whatsappDevice) observeHistory(ctx context.Context, event any) {
 			return
 		}
 		pm := e.Message.GetProtocolMessage()
-		if n := pm.GetHistorySyncNotification(); n != nil && pm.GetType() == waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION {
-			d.receiveHistoryNotification(ctx, e, n)
+		if pm.GetHistorySyncNotification() != nil {
+			if n := historyNotificationPayload(pm); n != nil {
+				d.receiveHistoryNotification(ctx, e, n)
+			}
 			return
 		}
 		if pm != nil && pm.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SETTING {
@@ -206,6 +214,15 @@ func (d *whatsappDevice) observeHistory(ctx context.Context, event any) {
 			d.forgetHistoryMessage(e.Info.Chat, e.Info.ID)
 		}
 	}
+}
+
+// The protocol type is optional. The typed payload identifies a notification
+// when the sender omits the enum, matching whatsmeow's delivery handling.
+func historyNotificationPayload(pm *waE2E.ProtocolMessage) *waE2E.HistorySyncNotification {
+	if pm != nil && pm.Type != nil && pm.GetType() != waE2E.ProtocolMessage_HISTORY_SYNC_NOTIFICATION {
+		return nil
+	}
+	return pm.GetHistorySyncNotification()
 }
 
 func (d *whatsappDevice) receiveHistoryNotification(ctx context.Context, e *events.Message, n *waE2E.HistorySyncNotification) {
@@ -304,7 +321,6 @@ func (d *whatsappDevice) readHistoryNotification(ctx context.Context, flight *hi
 	if (flight.purpose == "history-recent" || flight.purpose == "history-details") && downloadCtx.Err() == nil {
 		d.acceptActiveFeedSections(flight.grant, blob)
 	}
-	_ = peer.SendProtocolMessageReceipt(downloadCtx, msgID, types.ReceiptTypeHistorySync)
 }
 
 func decodeHistoryChunk(ctx context.Context, peer historyPeer, n *waE2E.HistorySyncNotification) (*waHistorySync.HistorySync, error) {

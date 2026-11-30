@@ -62,6 +62,21 @@
         },
         "next_cursor": {
           "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "request_scope": {
+          "enum": [
+            "chat",
+            "account",
+            "none"
+          ]
+        },
+        "send_status": {
+          "enum": [
+            "sending",
+            "acknowledged",
+            "unconfirmed",
+            "not_sent"
+          ]
         }
       },
       "required": [
@@ -128,6 +143,21 @@
         },
         "next_cursor": {
           "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "request_scope": {
+          "enum": [
+            "chat",
+            "account",
+            "none"
+          ]
+        },
+        "send_status": {
+          "enum": [
+            "sending",
+            "acknowledged",
+            "unconfirmed",
+            "not_sent"
+          ]
         }
       },
       "required": [
@@ -192,6 +222,21 @@
         },
         "next_cursor": {
           "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "request_scope": {
+          "enum": [
+            "chat",
+            "account",
+            "none"
+          ]
+        },
+        "send_status": {
+          "enum": [
+            "sending",
+            "acknowledged",
+            "unconfirmed",
+            "not_sent"
+          ]
         }
       },
       "required": [

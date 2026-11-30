@@ -21,11 +21,10 @@ import (
 )
 
 type fixtureHistoryPeer struct {
-	remote   func(whatsmeow.File) error
-	ids      int
-	last     *waE2E.Message
-	receipts int
-	err      error
+	remote func(whatsmeow.File) error
+	ids    int
+	last   *waE2E.Message
+	err    error
 }
 
 func (p *fixtureHistoryPeer) GenerateMessageID() types.MessageID {
@@ -44,10 +43,6 @@ func (p *fixtureHistoryPeer) DownloadToFile(_ context.Context, _ whatsmeow.Downl
 		return p.remote(file)
 	}
 	return errors.New("unexpected remote download")
-}
-func (p *fixtureHistoryPeer) SendProtocolMessageReceipt(context.Context, types.MessageID, types.ReceiptType) error {
-	p.receipts++
-	return nil
 }
 func historyFixture(t *testing.T) (*whatsappDevice, *fixtureHistoryPeer) {
 	d, _ := directoryFixture(t)
@@ -117,13 +112,13 @@ func TestHistoricalSearchAlreadyLinkedAndScoped(t *testing.T) {
 	e.Info.IsFromMe = false
 	d.observeHistory(ctx, e)
 	e.Info.IsFromMe = true
-	if p.receipts != 0 {
-		t.Fatal("unrequested history acknowledged")
+	if page := historyCall(t, d, "one", "whatsapp_search_history", q).(historicalTexts); page.State != "pending" || len(page.Messages) != 0 {
+		t.Fatal("unrequested history ingested")
 	}
 	d.observeHistory(ctx, e)
 	d.observeHistory(ctx, e)
 	page := historyCall(t, d, "one", "whatsapp_search_history", q).(historicalTexts)
-	if len(page.Messages) != 1 || page.Messages[0].Text != "picnic direct decision" || page.Coverage != "partial" || page.State != "received" || page.Cursor == "" || p.receipts != 1 {
+	if len(page.Messages) != 1 || page.Messages[0].Text != "picnic direct decision" || page.Coverage != "partial" || page.State != "received" || page.Cursor == "" {
 		t.Fatal(page)
 	}
 	q.Cursor = page.Cursor
@@ -198,7 +193,7 @@ func TestHistoricalSourceFailureAndNoncorrelation(t *testing.T) {
 	e.Message.ProtocolMessage.HistorySyncNotification.OriginalMessageID = nil
 	e.Message.ProtocolMessage.HistorySyncNotification.PeerDataRequestSessionID = nil
 	d.observeHistory(ctx, e)
-	if p.receipts != 0 {
+	if historyCall(t, d, "next", "whatsapp_list_history_chats", opInput{Limit: 5}).(historicalThreads).State != "pending" || historyCall(t, d, "third", "whatsapp_list_history_chats", opInput{Limit: 5}).(historicalThreads).State != "pending" {
 		t.Fatal("ambiguous history attributed")
 	}
 	at = at.Add(historyResponseWindow + time.Second)
