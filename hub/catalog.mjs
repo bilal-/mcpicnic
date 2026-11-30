@@ -1,11 +1,23 @@
 import claude from '../contracts/examples/claude.json' with { type: 'json' };
 import whatsapp from '../contracts/examples/whatsapp.json' with { type: 'json' };
+import accountActions from '../contracts/account-actions.json' with { type: 'json' };
+import historyActions from '../contracts/history-actions.json' with { type: 'json' };
+import messageActions from '../contracts/message-actions.json' with { type: 'json' };
+import feedActions from '../contracts/feed-actions.json' with { type: 'json' };
 import schemas from '../contracts/tools.schema.json' with { type: 'json' };
 
 // Register only operator-reviewed manifests and delivery addresses. Clients cannot choose the branding shown at consent.
 export const assistants = {
   [claude.id]: { ...claude, redirectUris: ['https://claude.ai/api/mcp/auth_callback'] }
 };
+
+const catalogs = {
+  'account-actions.json': accountActions,
+  'history-actions.json': historyActions,
+  'message-actions.json': messageActions,
+  'feed-actions.json': feedActions
+};
+export const extendedTools = { ...accountActions, ...historyActions, ...messageActions, ...feedActions };
 
 const descriptions = {
   list_inboxes: [
@@ -14,11 +26,11 @@ const descriptions = {
   ],
   list_threads: [
     'List WhatsApp conversations',
-    'Find available chats and their opaque IDs in the selected WhatsApp account. Message yourself is always listed. Other conversations appear after MCPicnic receives an eligible new text. For questions about groups, communities or contacts, use the separately authorized directory tools named in the response. Older history is never imported. Confirm ambiguous recipients before sending.'
+    'Find available chats and their opaque IDs in the selected WhatsApp account. Message yourself is always listed. Other conversations appear after MCPicnic receives an eligible new text. For questions about groups, communities or contacts, use the separately authorized directory tools named in the response. For older chats use whatsapp_list_history_chats or whatsapp_search_history when authorized. Confirm ambiguous recipients before sending.'
   ],
   search_messages: [
     'Search WhatsApp messages',
-    'Search new WhatsApp texts captured since the first chat list, search or thread read on this account. Earlier messages are never imported. Use the returned conversation ID to open a conversation.'
+    'Search new WhatsApp texts captured since the first chat list, search or thread read on this account. For earlier messages use whatsapp_search_history when authorized. Use the returned conversation ID to open a conversation.'
   ],
   read_thread: [
     'Read a WhatsApp conversation',
@@ -60,20 +72,31 @@ const descriptions = {
 function expand(schema) {
   if (Array.isArray(schema)) return schema.map(expand);
   if (schema === null || typeof schema !== 'object') return schema;
-  if (schema.$ref) return expand(schemas.$defs[schema.$ref.slice('#/$defs/'.length)]);
+  if (schema.$ref) {
+    const [file, path] = schema.$ref.split('#/');
+    if (!file || file === 'tools.schema.json') return expand(schemas.$defs[path.slice('$defs/'.length)]);
+    const [name, side] = path.split('/');
+    return expand(catalogs[file][name][side]);
+  }
   return Object.fromEntries(Object.entries(schema).map(([k, v]) => [k, expand(v)]));
 }
 function tool(name, readOnlyHint) {
-  const [title, description] = descriptions[name];
+  const extension = extendedTools[name];
+  const [title, description] = extension ? [extension.title, extension.description] : descriptions[name];
+  const inputSchema = expand(extension ? extension.input : schemas.$defs[name + '_input']);
+  if (extension) {
+    inputSchema.properties = { connection_id: expand(schemas.$defs.Id), ...inputSchema.properties };
+    inputSchema.required = [...new Set(['connection_id', ...(inputSchema.required ?? [])])];
+  }
   return {
     name,
     title,
     description,
-    inputSchema: expand(schemas.$defs[name + '_input']),
-    outputSchema: expand(schemas.$defs[name + '_output']),
+    inputSchema,
+    outputSchema: expand(extension ? extension.output : schemas.$defs[name + '_output']),
     annotations: {
-      readOnlyHint,
-      destructiveHint: false,
+      readOnlyHint: extension ? !extension.mutating : readOnlyHint,
+      destructiveHint: extension?.destructive ?? false,
       idempotentHint: true,
       openWorldHint: name !== 'list_inboxes'
     }

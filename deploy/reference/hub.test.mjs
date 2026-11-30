@@ -72,6 +72,10 @@ async function setup(t) {
     }
     if (name === 'whatsapp_get_chat_settings')
       return Response.json({ coverage: 'unknown', pinned: null, archived: null });
+    if (name === 'whatsapp_search_history') return Response.json({messages: [], history_coverage: 'partial', sync_state: 'pending'});
+    if (name === 'whatsapp_list_statuses') return Response.json({items: [], coverage: 'partial', snapshot_state: 'not_requested'});
+    if (name === 'whatsapp_download_media') return Response.json({data_base64:'AQID',mime_type:'image/png',size:3,filename:'fixture.png'});
+    if (name === 'whatsapp_send_media') return Response.json({status:'accepted',message_id:'opaque'});
     if (name.startsWith('whatsapp_list_')) {
       const prefix = {
         whatsapp_list_groups: 'wdg',
@@ -237,7 +241,7 @@ test('grant isolation, immediate revocation, exact account permissions, safe ups
   assert.equal(s.calls.length, 0);
   const chats = await tool(a.access_token, 'list_threads', { connection_id: 'a1' });
   assert.equal(chats.structuredContent.threads[0].label, 'Message yourself');
-  assert.match(chats.structuredContent.history_note, /Earlier WhatsApp history is never imported/);
+  assert.match(chats.structuredContent.history_note, /recent-text index does not import older messages/);
   assert.match(chats.structuredContent.history_note, /missing from this authorization: List joined groups, List communities, List WhatsApp contacts/);
   assert.deepEqual(JSON.parse(chats.content[0].text), chats.structuredContent);
   assert.equal(
@@ -625,7 +629,7 @@ test('coverage describes connector limits and per-account access without reading
   assert.deepEqual(byId(groups, 'groups').allowed_operations, ['whatsapp_list_groups']);
   assert.deepEqual(byId(groups, 'read_text').allowed_operations, []);
   for (const id of ['old_history', 'media', 'community_groups', 'quoted_replies', 'reactions', 'polls', 'channels', 'calls']) {
-    assert.equal(byId(read, id).support, 'unavailable');
+    assert.ok(['partial', 'supported'].includes(byId(read, id).support));
     assert.deepEqual(byId(read, id).allowed_operations, []);
   }
   for (const id of ['chat_pins', 'message_pins', 'status_updates']) {
@@ -634,7 +638,7 @@ test('coverage describes connector limits and per-account access without reading
   }
   assert.equal(byId(read, 'direct_chats').support, 'partial');
   assert.deepEqual(byId(read, 'contacts').operations, ['whatsapp_list_contacts']);
-  assert.deepEqual(byId(read, 'receipts').operations, ['get_message_receipt']);
+  assert.deepEqual(byId(read, 'receipts').operations, ['get_message_receipt', 'whatsapp_history_details']);
   assert.equal((await call({ include_coverage: 'true' })).isError, true);
   assert.equal(s.calls.length, 0);
   const mixed = await s.grant(client, alice, [
@@ -747,4 +751,33 @@ test('only fresh read permission on the same account enables matching observed p
     .run();
   await invoke('a1');
   assert.equal(s.calls.at(-1).messageRead, null);
+});
+
+test('an explicit all-actions grant discovers registered tools for its own account and can transfer media beyond the ordinary text limit', async (t) => {
+  const s = await setup(t);
+  const client = await s.register();
+  const caps = apps.whatsapp.capabilities.map(cap => cap.id);
+  const full = await s.grant(client, alice, [s.pick('a1', ...caps), s.pick('a2', 'messaging.read')]);
+  const listed = (await (await s.rpc(full.access_token, 'tools/list')).json()).result.tools;
+  assert.deepEqual(listed.map(tool => tool.name).sort(), ['list_inboxes', ...Object.keys(apps.whatsapp.operations)].sort());
+  for (const tool of listed.filter(tool => tool.name !== 'list_inboxes')) {
+    assert.ok(tool.inputSchema.required.includes('connection_id'));
+    assert.equal(tool.inputSchema.additionalProperties, false);
+    assert.equal(JSON.stringify(tool).includes('"$ref"'), false);
+  }
+  const call = async (name, args) => (await (await s.rpc(full.access_token,'tools/call',{name,arguments:args})).json()).result;
+  const other = await call('whatsapp_search_history',{connection_id:'a2',query:'picnic'});
+  assert.equal(other.isError,true);
+  const history = await call('whatsapp_search_history',{connection_id:'a1',query:'picnic'});
+  assert.equal(history.structuredContent.sync_state,'pending');
+  assert.equal(history.structuredContent.history_note,undefined);
+  const status = await call('whatsapp_list_statuses',{connection_id:'a1'});
+  assert.equal(status.structuredContent.snapshot_state,'not_requested');
+  const unsafeRef = await call('whatsapp_list_group_members',{connection_id:'a2',target_id:'wdg.foreign'});
+  assert.equal(unsafeRef.isError,true);
+  const request = {connection_id:'a1',conversation_id:'chat',message_id:'item'};
+  const media = await call('whatsapp_download_media',request);
+  assert.equal(media.content[0].type,'image');
+  const sent = await call('whatsapp_send_media',{connection_id:'a1',conversation_id:'chat',media_type:'image',mime_type:'image/png',data_base64:'A'.repeat(110000),idempotency_key:'once'});
+  assert.equal(sent.structuredContent.status,'accepted');
 });

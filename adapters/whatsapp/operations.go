@@ -31,6 +31,9 @@ var (
 var denied = &opError{"access_denied", "A valid grant for this operation is required.", 403}
 
 type opInput struct {
+	actionInput
+	accountActionInput
+	feedInput
 	shareReadIDs                           bool
 	MessageID                              string
 	directoryCap, directoryJID             string
@@ -71,8 +74,35 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 	if kind != "application/json" {
 		return in, invalid
 	}
+	if isAccountAction(op) {
+		return parseAccountAction(op, r, w)
+	}
+	if isMessageAction(op) {
+		return parseMessageAction(op, r, w)
+	}
 	fields := map[string]any{}
 	switch op {
+	case "whatsapp_list_history_chats":
+	case "whatsapp_history_details":
+		fields["conversation_id"] = &in.Conversation
+		fields["message_id"] = &in.MessageID
+	case "whatsapp_search_history":
+		fields["query"] = &in.Query
+	case "whatsapp_request_history_items":
+		fields["message_id"] = &in.MessageID
+		fields["conversation_id"] = &in.Conversation
+	case "whatsapp_read_history", "whatsapp_request_older_history":
+		fields["conversation_id"] = &in.Conversation
+	case feedStatuses, feedCalls, snapshotStatuses, snapshotCalls:
+	case feedMedia, rejectOffer:
+		fields["item_id"] = &in.Item
+	case publishMediaStatus:
+		fields["media_type"] = &in.MediaType
+		fields["mime_type"] = &in.MIME
+		fields["data_base64"] = &in.Data
+		fields["caption"] = &in.Caption
+	case publishStatus:
+		fields["text"] = &in.Text
 	case "list_threads", "whatsapp_list_groups", "whatsapp_list_communities", "whatsapp_list_contacts":
 	case "whatsapp_list_status_activity":
 	case "whatsapp_list_observed_pins", "whatsapp_get_chat_settings":
@@ -92,12 +122,20 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 		return in, missing
 	}
 	paged := op != "send_message" && op != "get_message_receipt" && !isObservedOperation(op)
+	if op == publishStatus || op == publishMediaStatus || op == rejectOffer {
+		fields["idempotency_key"] = &in.Key
+	}
+	paged = paged && op != "whatsapp_request_older_history" && op != "whatsapp_request_history_items" && !isFeedOperation(op)
 	if paged {
 		in.Limit = 25
 		fields["limit"] = &in.Limit
 		fields["cursor"] = &in.Cursor
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768))
+	maxBytes := int64(32768)
+	if op == publishMediaStatus {
+		maxBytes = 2 * 1024 * 1024
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
 	first, err := dec.Token()
 	if err != nil || first != json.Delim('{') {
 		return in, invalid
@@ -128,10 +166,10 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 	if paged && (in.Limit < 1 || in.Limit > 100 || len(in.Cursor) > 512) {
 		return in, invalid
 	}
-	if op == "search_messages" && (strings.TrimSpace(in.Query) == "" || utf8.RuneCountInString(in.Query) > 1000) {
+	if (op == "search_messages" || op == "whatsapp_search_history") && (strings.TrimSpace(in.Query) == "" || utf8.RuneCountInString(in.Query) > 1000) {
 		return in, invalid
 	}
-	if (op == "send_message" || op == "read_thread" || op == "get_message_receipt" || op == "whatsapp_list_observed_pins" || op == "whatsapp_get_chat_settings") && (in.Conversation == "" || len(in.Conversation) > 512) {
+	if (op == "send_message" || op == "read_thread" || op == "whatsapp_read_history" || op == "whatsapp_request_older_history" || op == "whatsapp_request_history_items" || op == "get_message_receipt" || op == "whatsapp_list_observed_pins" || op == "whatsapp_get_chat_settings") && (in.Conversation == "" || len(in.Conversation) > 512) {
 		return in, invalid
 	}
 	if op == "send_message" && (strings.TrimSpace(in.Text) == "" || utf8.RuneCountInString(in.Text) > 4096 || strings.TrimSpace(in.Key) == "" || utf8.RuneCountInString(in.Key) > 128) {
@@ -139,6 +177,17 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 	}
 	if op == "get_message_receipt" && (in.MessageID == "" || len(in.MessageID) > 512) {
 		return in, invalid
+	}
+	if op == "whatsapp_request_history_items" && len(in.MessageID) > 512 {
+		return in, invalid
+	}
+	if op == "whatsapp_history_details" && (len(in.Conversation) > 512 || len(in.MessageID) > 512 || (in.MessageID != "" && in.Conversation == "")) {
+		return in, invalid
+	}
+	if isFeedOperation(op) {
+		if err := validateFeedInput(op, in); err != nil {
+			return in, err
+		}
 	}
 	return in, nil
 }

@@ -1,0 +1,553 @@
+{
+  "whatsapp_list_statuses": {
+    "title": "Read WhatsApp Status updates",
+    "description": "Read available unexpired Status text, author and media metadata, and observe new Status. Use whatsapp_fetch_status_snapshot for a phone request. An empty result does not establish the phone has no Status updates.",
+    "capabilities": {
+      "whatsapp.status_read": "Read WhatsApp Status content"
+    },
+    "requires": [
+      "whatsapp.status_read"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        }
+      },
+      "required": [
+        "connection_id"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "author": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192
+              },
+              "state": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "timestamp"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "coverage": {
+          "const": "partial"
+        },
+        "snapshot_state": {
+          "enum": [
+            "not_requested",
+            "requested",
+            "received",
+            "timed_out",
+            "failed"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "coverage",
+        "snapshot_state"
+      ],
+      "additionalProperties": false
+    },
+    "mutating": false,
+    "destructive": false
+  },
+  "whatsapp_download_status_media": {
+    "title": "Open WhatsApp Status media",
+    "description": "Download an available unexpired Status attachment of up to 1 MiB from an item returned by the Status feed. The grant must also have Status content access.",
+    "capabilities": {
+      "whatsapp.status_read": "Read WhatsApp Status content",
+      "whatsapp.status_media_read": "Open WhatsApp Status media"
+    },
+    "requires": [
+      "whatsapp.status_read",
+      "whatsapp.status_media_read"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "item_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        }
+      },
+      "required": [
+        "connection_id",
+        "item_id"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/whatsapp_download_media_output"
+    },
+    "mutating": false,
+    "destructive": false
+  },
+  "whatsapp_publish_text_status": {
+    "title": "Publish a WhatsApp text Status",
+    "description": "Post the user’s text as a WhatsApp Status visible to the account’s configured Status audience. Use only when the user requests publishing. Reuse the same key for retries.",
+    "capabilities": {
+      "whatsapp.status_publish": "Publish a WhatsApp Status"
+    },
+    "requires": [
+      "whatsapp.status_publish"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 700
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "text",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": true
+  },
+  "whatsapp_list_calls": {
+    "title": "Read WhatsApp calls",
+    "description": "List incoming call events observed during a ten-minute session. Use whatsapp_fetch_call_snapshot for available earlier call log records. Starting, answering and streaming calls are unavailable.",
+    "capabilities": {
+      "whatsapp.calls_read": "Read WhatsApp call events"
+    },
+    "requires": [
+      "whatsapp.calls_read"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        }
+      },
+      "required": [
+        "connection_id"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "author": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192
+              },
+              "state": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "timestamp"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "coverage": {
+          "const": "partial"
+        },
+        "snapshot_state": {
+          "enum": [
+            "not_requested",
+            "requested",
+            "received",
+            "timed_out",
+            "failed"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "coverage",
+        "snapshot_state"
+      ],
+      "additionalProperties": false
+    },
+    "mutating": false,
+    "destructive": false
+  },
+  "whatsapp_reject_call": {
+    "title": "Decline a WhatsApp call",
+    "description": "Decline a currently ringing WhatsApp call identified by its call item. Reuse the same idempotency key if the outcome is unknown.",
+    "capabilities": {
+      "whatsapp.calls_read": "Read WhatsApp call events",
+      "whatsapp.calls_decline": "Decline a ringing call"
+    },
+    "requires": [
+      "whatsapp.calls_read",
+      "whatsapp.calls_decline"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "item_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "item_id",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": true
+  },
+  "whatsapp_publish_media_status": {
+    "title": "Publish a WhatsApp media Status",
+    "description": "Publish an image, video or audio Status to the account’s configured Status audience. Only publish when requested. The binary limit is 1 MiB.",
+    "capabilities": {
+      "whatsapp.status_media_publish": "Publish a media Status"
+    },
+    "requires": [
+      "whatsapp.status_media_publish"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "media_type": {
+          "enum": [
+            "image",
+            "video",
+            "audio"
+          ]
+        },
+        "mime_type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "data_base64": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1398104
+        },
+        "caption": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1024
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "idempotency_key",
+        "media_type",
+        "mime_type",
+        "data_base64"
+      ]
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": true
+  },
+  "whatsapp_fetch_status_snapshot": {
+    "title": "Request available WhatsApp Status records from the phone",
+    "description": "Request a linked-phone snapshot and extract available Status records. Requires phone history access. The phone may omit this section or decline to respond. Read the returned snapshot state; coverage is partial.",
+    "capabilities": {
+      "whatsapp.status_read": "Read WhatsApp Status content"
+    },
+    "requires": [
+      "whatsapp.status_read",
+      "whatsapp.history_read"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        }
+      },
+      "required": [
+        "connection_id"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "author": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192
+              },
+              "state": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "timestamp"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "coverage": {
+          "const": "partial"
+        },
+        "snapshot_state": {
+          "enum": [
+            "not_requested",
+            "requested",
+            "received",
+            "timed_out",
+            "failed"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "coverage",
+        "snapshot_state"
+      ],
+      "additionalProperties": false
+    },
+    "mutating": false,
+    "destructive": false
+  },
+  "whatsapp_fetch_call_snapshot": {
+    "title": "Request available WhatsApp call records from the phone",
+    "description": "Request a linked-phone snapshot and extract available call records. Requires phone history access. The phone may omit this section or decline to respond. Read the returned snapshot state; coverage is partial.",
+    "capabilities": {
+      "whatsapp.calls_read": "Read WhatsApp call events"
+    },
+    "requires": [
+      "whatsapp.calls_read",
+      "whatsapp.history_read"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        }
+      },
+      "required": [
+        "connection_id"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "author": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192
+              },
+              "state": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "timestamp"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "coverage": {
+          "const": "partial"
+        },
+        "snapshot_state": {
+          "enum": [
+            "not_requested",
+            "requested",
+            "received",
+            "timed_out",
+            "failed"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "coverage",
+        "snapshot_state"
+      ],
+      "additionalProperties": false
+    },
+    "mutating": false,
+    "destructive": false
+  }
+}

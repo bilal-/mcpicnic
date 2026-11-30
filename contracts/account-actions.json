@@ -1,0 +1,1294 @@
+{
+  "whatsapp_list_community_groups": {
+    "title": "List groups in a WhatsApp community",
+    "description": "Open a community ID from the joined community directory to see its linked groups and which one is its announcement group.",
+    "capabilities": {
+      "whatsapp.community_groups_read": "Read community subgroups"
+    },
+    "requires": [
+      "whatsapp.community_groups_read"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "target_id"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": false
+  },
+  "whatsapp_list_community_members": {
+    "title": "List WhatsApp community members",
+    "description": "Use a community ID to list identities across the linked groups that WhatsApp returns. This aggregate roster has no per-group roles or specific subgroup membership.",
+    "capabilities": {
+      "whatsapp.community_members_read": "Read membership across a community’s groups"
+    },
+    "requires": [
+      "whatsapp.community_members_read"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "target_id"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": false
+  },
+  "whatsapp_set_chat_timer": {
+    "title": "Set a WhatsApp chat’s disappearing timer",
+    "description": "Set the selected direct chat or group to expire new messages after 24 hours, 7 days or 90 days, or turn the timer off. WhatsApp enforces group roles.",
+    "capabilities": {
+      "whatsapp.chat_timer_manage": "Change disappearing-message timers for individual chats"
+    },
+    "requires": [
+      "whatsapp.chat_timer_manage"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "action",
+        "idempotency_key",
+        "target_id"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "off",
+            "24h",
+            "7d",
+            "90d"
+          ]
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "submitted"
+          ]
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": true,
+    "destructive": true
+  },
+  "whatsapp_list_group_members": {
+    "title": "List WhatsApp group members",
+    "description": "Open a group ID to list the participants and their roles. Use member IDs for administration. WhatsApp may hide participant names.",
+    "capabilities": {
+      "whatsapp.members_read": "Read group participants and roles"
+    },
+    "requires": [
+      "whatsapp.members_read"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "target_id"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": false
+  },
+  "whatsapp_get_group_invite": {
+    "title": "Get a WhatsApp group invite link",
+    "description": "Retrieve the current invite link for the selected group when WhatsApp permits it. Anyone who gets the link may be able to join.",
+    "capabilities": {
+      "whatsapp.group_invites_read": "Read group invite links"
+    },
+    "requires": [
+      "whatsapp.group_invites_read"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "target_id"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": false
+  },
+  "whatsapp_list_join_requests": {
+    "title": "List WhatsApp group join requests",
+    "description": "List pending membership requests and their applicant handles where the account has permission.",
+    "capabilities": {
+      "whatsapp.join_requests_read": "Read pending group join requests"
+    },
+    "requires": [
+      "whatsapp.join_requests_read"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "target_id"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": false
+  },
+  "whatsapp_list_channels": {
+    "title": "List followed WhatsApp channels",
+    "description": "List channels the account follows. Returns channel IDs for reading or managing the selected channel.",
+    "capabilities": {
+      "whatsapp.channels_read": "Read followed channels and updates"
+    },
+    "requires": [
+      "whatsapp.channels_read"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": false
+  },
+  "whatsapp_read_channel": {
+    "title": "Read WhatsApp channel updates",
+    "description": "Read text, captions or type labels on a page of channel updates. To react, use its update ID as target_id.",
+    "capabilities": {
+      "whatsapp.channels_read": "Read followed channels and updates"
+    },
+    "requires": [
+      "whatsapp.channels_read"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "target_id"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": false
+  },
+  "whatsapp_get_privacy": {
+    "title": "Read WhatsApp privacy settings",
+    "description": "Read account privacy choices currently returned by WhatsApp. Hidden settings are omitted.",
+    "capabilities": {
+      "whatsapp.privacy_read": "Read account privacy preferences"
+    },
+    "requires": [
+      "whatsapp.privacy_read"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": false
+  },
+  "whatsapp_list_blocked": {
+    "title": "List blocked WhatsApp contacts",
+    "description": "List identities on the blocklist and return contact handles for unblocking them.",
+    "capabilities": {
+      "whatsapp.blocks_read": "Read blocked contacts"
+    },
+    "requires": [
+      "whatsapp.blocks_read"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": false
+  },
+  "whatsapp_get_presence": {
+    "title": "Observe a WhatsApp contact’s presence",
+    "description": "Use a known contact ID. Wait briefly for presence or typing events WhatsApp makes visible. WhatsApp may require this device to publish its own online presence first. The tool leaves your own presence unchanged. WhatsApp can continue sending updates to the linked device after the local listener closes. Unknown gives no information about whether someone is online.",
+    "capabilities": {
+      "whatsapp.presence_read": "Observe visible contact presence"
+    },
+    "requires": [
+      "whatsapp.presence_read"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "target_id"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "detail": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "timestamp": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": false
+  },
+  "whatsapp_manage_group": {
+    "title": "Manage a WhatsApp group",
+    "description": "Use target_id for an existing group. create/create_community takes a name in value, join takes a WhatsApp invite code, rename/describe takes value. add/remove/promote/demote uses member_id from the contact or group member directory. approve/reject uses an applicant ID; link/unlink takes a community target_id and child group member_id; reset_invite invalidates the previous link. WhatsApp enforces group roles.",
+    "capabilities": {
+      "whatsapp.groups_manage": "Create or leave groups, remove members and change group settings"
+    },
+    "requires": [
+      "whatsapp.groups_manage"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "action",
+        "idempotency_key"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "member_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "create_community",
+            "join",
+            "leave",
+            "rename",
+            "describe",
+            "announce",
+            "members_can_post",
+            "lock",
+            "unlock",
+            "require_approval",
+            "disable_approval",
+            "add",
+            "remove",
+            "promote",
+            "demote",
+            "approve",
+            "reject",
+            "link",
+            "unlink",
+            "reset_invite"
+          ]
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "submitted"
+          ]
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": true,
+    "destructive": true
+  },
+  "whatsapp_manage_channel": {
+    "title": "Manage WhatsApp channels",
+    "description": "create takes a name in value; follow takes a WhatsApp channel invite code in value. unfollow, mute and unmute take a channel ID. react and remove_reaction take a channel update ID; react also takes an emoji in value.",
+    "capabilities": {
+      "whatsapp.channels_manage": "Create, follow or unfollow channels and react to updates"
+    },
+    "requires": [
+      "whatsapp.channels_manage"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "action",
+        "idempotency_key"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "follow",
+            "unfollow",
+            "mute",
+            "unmute",
+            "react",
+            "remove_reaction"
+          ]
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "submitted"
+          ]
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": true,
+    "destructive": true
+  },
+  "whatsapp_organize_chat": {
+    "title": "Organize a WhatsApp chat",
+    "description": "Use a known group, contact or chat ID. Change the conversation’s pin, archive, read state or mute preference. Marking read may sync read state to other devices.",
+    "capabilities": {
+      "whatsapp.chats_manage": "Change chat organization"
+    },
+    "requires": [
+      "whatsapp.chats_manage"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "action",
+        "idempotency_key",
+        "target_id"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "pin",
+            "unpin",
+            "archive",
+            "unarchive",
+            "mute",
+            "unmute",
+            "mark_read",
+            "mark_unread"
+          ]
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "submitted"
+          ]
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": true
+  },
+  "whatsapp_set_privacy": {
+    "title": "Change WhatsApp privacy preferences",
+    "description": "Set a named privacy preference to a supported WhatsApp value. block/unblock accepts target_id from a contact or blocklist. default_timer accepts off, 24h, 7d or 90d. Other setting names and values match get_privacy.",
+    "capabilities": {
+      "whatsapp.privacy_manage": "Change privacy settings, disappearing timers and blocked contacts"
+    },
+    "requires": [
+      "whatsapp.privacy_manage"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "action",
+        "idempotency_key"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "groupadd",
+            "last",
+            "status",
+            "profile",
+            "readreceipts",
+            "online",
+            "calladd",
+            "messages",
+            "defense",
+            "stickers",
+            "default_timer",
+            "block",
+            "unblock"
+          ]
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "submitted"
+          ]
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": true,
+    "destructive": true
+  },
+  "whatsapp_set_presence": {
+    "title": "Set WhatsApp presence",
+    "description": "Set this account online or offline. typing, recording and paused also require the target chat ID.",
+    "capabilities": {
+      "whatsapp.presence_manage": "Publish online and typing presence"
+    },
+    "requires": [
+      "whatsapp.presence_manage"
+    ],
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection_id",
+        "action",
+        "idempotency_key"
+      ],
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "online",
+            "offline",
+            "typing",
+            "recording",
+            "paused"
+          ]
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "submitted"
+          ]
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      }
+    },
+    "mutating": true
+  }
+}

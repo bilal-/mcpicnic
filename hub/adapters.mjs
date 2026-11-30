@@ -65,8 +65,8 @@ const errorMessages = {
   unsupported: 'This action is unavailable.',
   needs_pairing: 'Pair this account again in MCPicnic.',
   temporarily_unavailable: 'The account is temporarily unavailable.',
-  conflict: 'This idempotency key was already used for different message details.',
-  delivery_unknown: 'The message may already have been sent. Do not resend it with a new key.'
+  conflict: 'This idempotency key was already used for a different action.',
+  delivery_unknown: 'WhatsApp may already have carried out the requested action. Reuse the original idempotency key when checking an uncertain result.'
 };
 export const failure = (code) => ({
   isError: true,
@@ -101,6 +101,8 @@ export function matches(value, schema) {
       );
     case 'boolean':
       return typeof value === 'boolean';
+    case 'number':
+      return Number.isFinite(value) && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
     case 'integer':
       return (
         Number.isSafeInteger(value) &&
@@ -109,7 +111,8 @@ export function matches(value, schema) {
       );
     case 'string': {
       if (typeof value !== 'string') return false;
-      const length = Array.from(value).length;
+      const length = /[\u{10000}-\u{10FFFF}]/u.test(value)
+        ? Array.from(value).length : value.length;
       if (length < (schema.minLength ?? 0) || length > (schema.maxLength ?? Infinity)) return false;
       if (schema.pattern && !new RegExp(schema.pattern).test(value)) return false;
       if (!schema.format) return true;
@@ -152,7 +155,7 @@ function whatsappDirectoryNote(row) {
 }
 
 export async function execute(env, grant, row, name, args, fetcher, access) {
-  const mutating = name === 'send_message';
+  const mutating = row.operations.get(name).tool.annotations?.readOnlyHint === false;
   try {
     const { connection_id, ...body } = args;
     const path = '/v1/connections/' + encodeURIComponent(row.connection_id) + '/operations/' + name;
@@ -176,11 +179,21 @@ export async function execute(env, grant, row, name, args, fetcher, access) {
     }
     if (!matches(value, apps[row.app_id].operations[name].tool.outputSchema))
       return failure(mutating ? 'delivery_unknown' : 'temporarily_unavailable');
-    if (row.app_id === 'whatsapp' && value.history_coverage === 'partial') {
+    if (row.app_id === 'whatsapp' && ['list_threads', 'search_messages', 'read_thread'].includes(name) && value.history_coverage === 'partial') {
       const note =
-        'MCPicnic indexes new eligible texts after the first chat list, search or thread read. Earlier WhatsApp history is never imported. An empty result describes only the index. Message yourself is always listed, even when it has no indexed texts.';
-      const historyNote = name === 'list_threads' && !args.cursor ? note + ' ' + whatsappDirectoryNote(row) : note;
+        'MCPicnic indexes new eligible texts after the first chat list, search or thread read. This recent-text index does not import older messages. An empty result describes only the index. Message yourself is always listed, even when it has no indexed texts.';
+      const phoneHistory = row.operations.has('whatsapp_search_history')
+        ? ' To retrieve older chats from the phone, use whatsapp_list_history_chats and whatsapp_search_history.'
+        : ' Retrieving older texts requires the separate Retrieve WhatsApp history permission.';
+      const historyNote = phoneHistory + ' ' + (name === 'list_threads' && !args.cursor ? note + ' ' + whatsappDirectoryNote(row) : note);
       return success({ ...value, history_note: historyNote });
+    }
+    if (['whatsapp_download_media', 'whatsapp_download_status_media'].includes(name) && value.data_base64) {
+      const kind = value.mime_type.split('/')[0];
+      const part = ['audio', 'image'].includes(kind)
+        ? { type: kind, mimeType: value.mime_type, data: value.data_base64 }
+        : { type: 'resource', resource: { uri: 'mcpicnic:attachment/' + encodeURIComponent(args.message_id ?? args.item_id), mimeType: value.mime_type, blob: value.data_base64 } };
+      return { structuredContent: value, content: [part] };
     }
     return success(value);
   } catch {

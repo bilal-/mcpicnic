@@ -6,11 +6,11 @@
   "capabilities": {
     "messaging.read": {
       "label": "Read messages",
-      "description": "Search and read ordinary texts indexed by this connector. Earlier phone history is unavailable."
+      "description": "Search and read ordinary texts in the recent index. Phone history requires its own permission."
     },
     "messaging.send": {
       "label": "Send messages",
-      "description": "Send plain text to a known chat. Quoted replies and attachments are unavailable."
+      "description": "Send plain text to a known chat. Rich message actions require additional permissions."
     },
     "whatsapp.groups_read": {
       "label": "List joined groups",
@@ -39,47 +39,650 @@
     "whatsapp.chat_settings_read": {
       "label": "Check chat settings",
       "description": "Check whether a known chat is pinned or archived when WhatsApp has synced those settings to the linked device."
+    },
+    "whatsapp.community_groups_read": {
+      "label": "Read community subgroups",
+      "description": "Open a community ID from the joined community directory to see its linked groups and which one is its announcement group."
+    },
+    "whatsapp.community_members_read": {
+      "label": "Read membership across a community’s groups",
+      "description": "Use a community ID to list identities across the linked groups that WhatsApp returns. This aggregate roster has no per-group roles or specific subgroup membership."
+    },
+    "whatsapp.chat_timer_manage": {
+      "label": "Change disappearing-message timers for individual chats",
+      "description": "Set the selected direct chat or group to expire new messages after 24 hours, 7 days or 90 days, or turn the timer off. WhatsApp enforces group roles."
+    },
+    "whatsapp.members_read": {
+      "label": "Read group participants and roles",
+      "description": "Open a group ID to list the participants and their roles. Use member IDs for administration. WhatsApp may hide participant names."
+    },
+    "whatsapp.group_invites_read": {
+      "label": "Read group invite links",
+      "description": "Retrieve the current invite link for the selected group when WhatsApp permits it. Anyone who gets the link may be able to join."
+    },
+    "whatsapp.join_requests_read": {
+      "label": "Read pending group join requests",
+      "description": "List pending membership requests and their applicant handles where the account has permission."
+    },
+    "whatsapp.channels_read": {
+      "label": "Read followed channels and updates",
+      "description": "List channels the account follows. Returns channel IDs for reading or managing the selected channel."
+    },
+    "whatsapp.privacy_read": {
+      "label": "Read account privacy preferences",
+      "description": "Read account privacy choices currently returned by WhatsApp. Hidden settings are omitted."
+    },
+    "whatsapp.blocks_read": {
+      "label": "Read blocked contacts",
+      "description": "List identities on the blocklist and return contact handles for unblocking them."
+    },
+    "whatsapp.presence_read": {
+      "label": "Observe visible contact presence",
+      "description": "Use a known contact ID. Wait briefly for presence or typing events WhatsApp makes visible. WhatsApp may require this device to publish its own online presence first. The tool leaves your own presence unchanged. WhatsApp can continue sending updates to the linked device after the local listener closes. Unknown gives no information about whether someone is online."
+    },
+    "whatsapp.groups_manage": {
+      "label": "Create or leave groups, remove members and change group settings",
+      "description": "Create and change groups or communities, manage members and invite links, join or leave groups, and review join requests within your WhatsApp role."
+    },
+    "whatsapp.channels_manage": {
+      "label": "Create, follow or unfollow channels and react to updates",
+      "description": "Create, follow, unfollow and mute channels or change reactions to channel posts."
+    },
+    "whatsapp.chats_manage": {
+      "label": "Change chat organization",
+      "description": "Use a known group, contact or chat ID. Change the conversation’s pin, archive, read state or mute preference. Marking read may sync read state to other devices."
+    },
+    "whatsapp.privacy_manage": {
+      "label": "Change privacy settings, disappearing timers and blocked contacts",
+      "description": "Set a named privacy preference to a supported WhatsApp value. block/unblock accepts target_id from a contact or blocklist. default_timer accepts off, 24h, 7d or 90d. Other setting names and values match get_privacy."
+    },
+    "whatsapp.presence_manage": {
+      "label": "Publish online and typing presence",
+      "description": "Set this account online or offline. typing, recording and paused also require the target chat ID."
+    },
+    "whatsapp.status_read": {
+      "label": "Read WhatsApp Status content",
+      "description": "Read available unexpired Status text, captions, authors and media metadata delivered by WhatsApp."
+    },
+    "whatsapp.status_media_read": {
+      "label": "Open WhatsApp Status media",
+      "description": "Download an available unexpired Status attachment of up to 1 MiB from an item returned by the Status feed. The grant must also have Status content access."
+    },
+    "whatsapp.status_publish": {
+      "label": "Publish a WhatsApp Status",
+      "description": "Post the user’s text as a WhatsApp Status visible to the account’s configured Status audience. Use only when the user requests publishing. Reuse the same key for retries."
+    },
+    "whatsapp.calls_read": {
+      "label": "Read WhatsApp call events",
+      "description": "Read available call records, timestamps, callers and new ringing events."
+    },
+    "whatsapp.calls_decline": {
+      "label": "Decline a ringing call",
+      "description": "Decline a currently ringing WhatsApp call identified by its call item. Reuse the same idempotency key if the outcome is unknown."
+    },
+    "whatsapp.status_media_publish": {
+      "label": "Publish a media Status",
+      "description": "Publish an image, video or audio Status to the account’s configured Status audience. Only publish when requested. The binary limit is 1 MiB."
+    },
+    "whatsapp.history_read": {
+      "label": "Retrieve WhatsApp history",
+      "description": "Request recent or earlier ordinary texts from your linked phone and read a temporary history snapshot."
+    },
+    "whatsapp.history_details_read": {
+      "label": "Read chat settings, reactions and recipient identities",
+      "description": "Read available chat settings, message stars, pins, reactions and recipient receipt details, including recipient identities."
+    },
+    "whatsapp.message_items_read": {
+      "label": "Read recent rich messages",
+      "description": "Ask the phone for earlier attachments, polls, and other ordinary rich messages for one known chat. This starts a temporary watch for this chat. Poll this request while pending, then call whatsapp_list_message_items with the same chat to inspect items. The provider may return only recent chats. Downloading attachment bytes is a separate permission. Optionally supply a known message ID from the same chat to retrieve items preceding that message."
+    },
+    "whatsapp.replies_send": {
+      "label": "Send quoted replies",
+      "description": "Send plain text with WhatsApp quoted-message context. The source must be available in recent message items or in this grant’s historical text cache."
+    },
+    "whatsapp.forward": {
+      "label": "Forward messages",
+      "description": "Forward an available ordinary text or attachment into a known destination conversation. Use its canonical conversation_id from list_threads or whatsapp_list_message_items."
+    },
+    "whatsapp.edit": {
+      "label": "Edit own messages",
+      "description": "Edit the user’s own text message within WhatsApp’s editing window."
+    },
+    "whatsapp.revoke": {
+      "label": "Revoke own messages",
+      "description": "Request deletion for everyone of an available outgoing message. WhatsApp controls revocation eligibility."
+    },
+    "whatsapp.react": {
+      "label": "Set reactions",
+      "description": "Set a reaction on an available message. Send an empty emoji to remove the user’s reaction."
+    },
+    "whatsapp.poll_create": {
+      "label": "Create polls",
+      "description": "Send a poll with two to twelve distinct options. Set max_choices to one for a single-choice poll."
+    },
+    "whatsapp.poll_vote": {
+      "label": "Vote in polls",
+      "description": "Select options by their exact labels from an available poll. Send an empty list to clear your vote."
+    },
+    "whatsapp.poll_read": {
+      "label": "Read observed poll results",
+      "description": "Return per-option counts for votes observed on an available poll. This is partial when earlier votes were not delivered to the linked device."
+    },
+    "whatsapp.media_send": {
+      "label": "Send attachments",
+      "description": "Upload and send up to 1 MiB of base64-encoded image, video, audio, document or WebP sticker bytes. The server accepts bytes only. For voice notes use audio/ogg and voice_note:true."
+    },
+    "whatsapp.media_read": {
+      "label": "Download attachments",
+      "description": "Download an available attachment to the assistant, up to 1 MiB per file."
+    },
+    "whatsapp.contacts_send": {
+      "label": "Share contact cards",
+      "description": "Share a contact name and international phone number as a native contact card."
+    },
+    "whatsapp.locations_send": {
+      "label": "Share static locations",
+      "description": "Share the provided static latitude and longitude with an optional place name and address."
+    },
+    "whatsapp.star": {
+      "label": "Star or unstar messages",
+      "description": "Update the personal starred flag for a known message. The rich-item list can filter entries with observed or confirmed star state."
+    },
+    "whatsapp.pin": {
+      "label": "Pin or unpin messages",
+      "description": "Pin a known message for 24, 168 or 720 hours. Set duration_hours to zero to unpin it for the chat."
+    },
+    "whatsapp.event_create": {
+      "label": "Create group events",
+      "description": "Send a native event invitation in a group with its title, start, optional end and description."
+    },
+    "whatsapp.event_rsvp": {
+      "label": "Respond to group events",
+      "description": "Send an encrypted going, not going or maybe response for a known group event. Observed RSVP counts are partial."
     }
   },
   "operations": {
-    "list_threads": ["messaging.read"],
-    "search_messages": ["messaging.read"],
-    "read_thread": ["messaging.read"],
-    "send_message": ["messaging.send"],
-    "whatsapp_list_groups": ["whatsapp.groups_read"],
-    "whatsapp_list_communities": ["whatsapp.communities_read"],
-    "whatsapp_list_contacts": ["whatsapp.contacts_read"],
-    "get_message_receipt": ["whatsapp.receipts_read"],
-    "whatsapp_list_status_activity": ["whatsapp.status_activity_read"],
-    "whatsapp_list_observed_pins": ["whatsapp.pins_read"],
-    "whatsapp_get_chat_settings": ["whatsapp.chat_settings_read"]
+    "list_threads": [
+      "messaging.read"
+    ],
+    "search_messages": [
+      "messaging.read"
+    ],
+    "read_thread": [
+      "messaging.read"
+    ],
+    "send_message": [
+      "messaging.send"
+    ],
+    "whatsapp_list_groups": [
+      "whatsapp.groups_read"
+    ],
+    "whatsapp_list_communities": [
+      "whatsapp.communities_read"
+    ],
+    "whatsapp_list_contacts": [
+      "whatsapp.contacts_read"
+    ],
+    "get_message_receipt": [
+      "whatsapp.receipts_read"
+    ],
+    "whatsapp_list_status_activity": [
+      "whatsapp.status_activity_read"
+    ],
+    "whatsapp_list_observed_pins": [
+      "whatsapp.pins_read"
+    ],
+    "whatsapp_get_chat_settings": [
+      "whatsapp.chat_settings_read"
+    ],
+    "whatsapp_list_community_groups": [
+      "whatsapp.community_groups_read"
+    ],
+    "whatsapp_list_community_members": [
+      "whatsapp.community_members_read"
+    ],
+    "whatsapp_set_chat_timer": [
+      "whatsapp.chat_timer_manage"
+    ],
+    "whatsapp_list_group_members": [
+      "whatsapp.members_read"
+    ],
+    "whatsapp_get_group_invite": [
+      "whatsapp.group_invites_read"
+    ],
+    "whatsapp_list_join_requests": [
+      "whatsapp.join_requests_read"
+    ],
+    "whatsapp_list_channels": [
+      "whatsapp.channels_read"
+    ],
+    "whatsapp_read_channel": [
+      "whatsapp.channels_read"
+    ],
+    "whatsapp_get_privacy": [
+      "whatsapp.privacy_read"
+    ],
+    "whatsapp_list_blocked": [
+      "whatsapp.blocks_read"
+    ],
+    "whatsapp_get_presence": [
+      "whatsapp.presence_read"
+    ],
+    "whatsapp_manage_group": [
+      "whatsapp.groups_manage"
+    ],
+    "whatsapp_manage_channel": [
+      "whatsapp.channels_manage"
+    ],
+    "whatsapp_organize_chat": [
+      "whatsapp.chats_manage"
+    ],
+    "whatsapp_set_privacy": [
+      "whatsapp.privacy_manage"
+    ],
+    "whatsapp_set_presence": [
+      "whatsapp.presence_manage"
+    ],
+    "whatsapp_list_statuses": [
+      "whatsapp.status_read"
+    ],
+    "whatsapp_download_status_media": [
+      "whatsapp.status_read",
+      "whatsapp.status_media_read"
+    ],
+    "whatsapp_publish_text_status": [
+      "whatsapp.status_publish"
+    ],
+    "whatsapp_list_calls": [
+      "whatsapp.calls_read"
+    ],
+    "whatsapp_reject_call": [
+      "whatsapp.calls_read",
+      "whatsapp.calls_decline"
+    ],
+    "whatsapp_publish_media_status": [
+      "whatsapp.status_media_publish"
+    ],
+    "whatsapp_fetch_status_snapshot": [
+      "whatsapp.status_read",
+      "whatsapp.history_read"
+    ],
+    "whatsapp_fetch_call_snapshot": [
+      "whatsapp.calls_read",
+      "whatsapp.history_read"
+    ],
+    "whatsapp_list_history_chats": [
+      "whatsapp.history_read"
+    ],
+    "whatsapp_search_history": [
+      "whatsapp.history_read"
+    ],
+    "whatsapp_read_history": [
+      "whatsapp.history_read"
+    ],
+    "whatsapp_request_older_history": [
+      "whatsapp.history_read"
+    ],
+    "whatsapp_history_details": [
+      "whatsapp.history_read",
+      "whatsapp.history_details_read"
+    ],
+    "whatsapp_request_history_items": [
+      "messaging.read",
+      "whatsapp.history_read",
+      "whatsapp.message_items_read"
+    ],
+    "whatsapp_list_message_items": [
+      "messaging.read",
+      "whatsapp.message_items_read"
+    ],
+    "whatsapp_send_reply": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.replies_send"
+    ],
+    "whatsapp_forward_message": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.forward"
+    ],
+    "whatsapp_edit_message": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.edit"
+    ],
+    "whatsapp_revoke_message": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.revoke"
+    ],
+    "whatsapp_react": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.react"
+    ],
+    "whatsapp_create_poll": [
+      "messaging.send",
+      "whatsapp.poll_create"
+    ],
+    "whatsapp_vote_poll": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.poll_vote"
+    ],
+    "whatsapp_poll_results": [
+      "messaging.read",
+      "whatsapp.poll_read"
+    ],
+    "whatsapp_send_media": [
+      "messaging.send",
+      "whatsapp.media_send"
+    ],
+    "whatsapp_download_media": [
+      "messaging.read",
+      "whatsapp.media_read"
+    ],
+    "whatsapp_send_contact": [
+      "messaging.send",
+      "whatsapp.contacts_send"
+    ],
+    "whatsapp_send_location": [
+      "messaging.send",
+      "whatsapp.locations_send"
+    ],
+    "whatsapp_star_message": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.star"
+    ],
+    "whatsapp_pin_message": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.pin"
+    ],
+    "whatsapp_create_event": [
+      "messaging.send",
+      "whatsapp.event_create"
+    ],
+    "whatsapp_respond_to_event": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.event_rsvp"
+    ]
   },
   "coverage": [
-    {"id": "direct_chats", "label": "Direct chats", "support": "partial", "detail": "The chat list includes Message yourself and conversations with indexed text. It does not enumerate all past one-to-one chats.", "operations": ["list_threads"]},
-    {"id": "contacts", "label": "Named contacts", "support": "partial", "detail": "Lists named identities available to the linked device. A contact entry does not establish that a chat exists.", "operations": ["whatsapp_list_contacts"]},
-    {"id": "groups", "label": "Joined groups", "support": "supported", "detail": "Lists names and temporary IDs for joined groups. Group discovery does not read their messages.", "operations": ["whatsapp_list_groups"]},
-    {"id": "communities", "label": "Communities", "support": "partial", "detail": "Lists joined community names. Community IDs cannot be used to read or send messages. Members and child group rosters are unavailable.", "operations": ["whatsapp_list_communities"]},
-    {"id": "read_text", "label": "Reading and searching text", "support": "partial", "detail": "Reads ordinary text captured after the first messaging read operation. The index holds up to seven days or 1,000 messages per account. Disappearing content is excluded.", "operations": ["list_threads", "read_thread", "search_messages"]},
-    {"id": "old_history", "label": "Earlier chat history", "support": "unavailable", "detail": "The connector does not import earlier messages from the phone. Empty search results cannot establish that an older conversation or message never existed.", "operations": []},
-    {"id": "send_text", "label": "Sending text", "support": "supported", "detail": "Sends text to a known conversation. Sending to a group or contact discovered through a directory also requires that directory permission.", "operations": ["send_message"]},
-    {"id": "chat_pins", "label": "Pinned chats", "support": "partial", "detail": "Checks synced pinned and archived flags for one known chat. Unknown settings return null. There is no list of pinned or archived chats.", "operations": ["whatsapp_get_chat_settings"]},
-    {"id": "message_pins", "label": "Pinned messages", "support": "partial", "detail": "A five-minute watch observes new, time-bounded message pins in one known chat. Returns up to 16 opaque IDs and timestamps. With message read access on this account, a pin target ID can match a locally indexed message. Earlier pins and pinned message text are unavailable from this tool.", "operations": ["whatsapp_list_observed_pins"]},
-    {"id": "status_updates", "label": "WhatsApp Status updates", "support": "partial", "detail": "A five-minute watch observes new plain-text WhatsApp Status activity. Returns up to 16 anonymous IDs and timestamps. The Status feed, text, senders, media and posting are unavailable.", "operations": ["whatsapp_list_status_activity"]},
-    {"id": "receipts", "label": "Message receipts", "support": "partial", "detail": "One lookup starts or renews a five-minute watch for one outgoing message on this grant. After expiry a new window starts. A group receipt means at least one recipient. Unknown does not mean unread.", "operations": ["get_message_receipt"]},
-    {"id": "media", "label": "Media and attachments", "support": "unavailable", "detail": "The connector does not read, download or send images, audio, videos or documents.", "operations": []},
-    {"id": "community_groups", "label": "Community subgroups", "support": "unavailable", "detail": "Listing community names does not list child groups, announcement chats or their membership.", "operations": []},
-    {"id": "group_members", "label": "Group participants and roles", "support": "unavailable", "detail": "Participant lists and admin roles are unavailable.", "operations": []},
-    {"id": "group_management", "label": "Group management", "support": "unavailable", "detail": "Creating groups, joining or leaving, changing settings, and managing members or invite links are unavailable.", "operations": []},
-    {"id": "quoted_replies", "label": "Quoted replies and forwarding", "support": "unavailable", "detail": "Sending standalone text is supported. Quoting a particular message, forwarding it or retrieving quoted context is unavailable.", "operations": []},
-    {"id": "reactions", "label": "Reactions", "support": "unavailable", "detail": "Reading, adding and removing emoji reactions are unavailable.", "operations": []},
-    {"id": "message_changes", "label": "Editing and deleting messages", "support": "unavailable", "detail": "The assistant cannot edit, revoke or delete messages. An observed edit or deletion can remove an indexed text.", "operations": []},
-    {"id": "polls", "label": "Polls and votes", "support": "unavailable", "detail": "Creating polls, voting and reading results are unavailable.", "operations": []},
-    {"id": "chat_organization", "label": "Organizing chats and messages", "support": "unavailable", "detail": "Starring, marking unread, muting, archiving or pinning items and listing starred messages are unavailable.", "operations": []},
-    {"id": "channels", "label": "WhatsApp Channels", "support": "unavailable", "detail": "Listing followed channels, reading updates, following channels and reacting to posts are unavailable.", "operations": []},
-    {"id": "presence", "label": "Presence and typing", "support": "unavailable", "detail": "Online presence, typing indicators and last-seen information are unavailable.", "operations": []},
-    {"id": "privacy_controls", "label": "Privacy and block settings", "support": "unavailable", "detail": "The assistant cannot change account privacy preferences, blocked contacts or disappearing-message timers.", "operations": []},
-    {"id": "rich_messages", "label": "Other message types", "support": "unavailable", "detail": "Stickers, locations, contact cards, events and interactive messages are unavailable.", "operations": []},
-    {"id": "calls", "label": "Voice and video calls", "support": "unavailable", "detail": "Call history, starting or answering calls and voice or video streaming are unavailable.", "operations": []}
+    {
+      "id": "direct_chats",
+      "label": "Direct chats",
+      "support": "partial",
+      "detail": "Lists observed chats and can request older direct and group conversations from the phone. A phone snapshot can be incomplete.",
+      "operations": [
+        "list_threads",
+        "whatsapp_list_history_chats"
+      ]
+    },
+    {
+      "id": "contacts",
+      "label": "Named contacts",
+      "support": "partial",
+      "detail": "Lists named identities available to the linked device. A contact entry does not establish that a chat exists.",
+      "operations": [
+        "whatsapp_list_contacts"
+      ]
+    },
+    {
+      "id": "groups",
+      "label": "Joined groups",
+      "support": "supported",
+      "detail": "Lists names and temporary IDs for joined groups. Group discovery does not read their messages.",
+      "operations": [
+        "whatsapp_list_groups"
+      ]
+    },
+    {
+      "id": "communities",
+      "label": "Communities",
+      "support": "partial",
+      "detail": "Lists joined communities, their linked groups, announcement group and accessible group participants. WhatsApp determines visibility.",
+      "operations": [
+        "whatsapp_list_communities",
+        "whatsapp_list_community_groups",
+        "whatsapp_list_community_members"
+      ]
+    },
+    {
+      "id": "read_text",
+      "label": "Reading and searching text",
+      "support": "partial",
+      "detail": "Reads ordinary text captured after the first messaging read operation. The index holds up to seven days or 1,000 messages per account. Disappearing content is excluded.",
+      "operations": [
+        "list_threads",
+        "read_thread",
+        "search_messages"
+      ]
+    },
+    {
+      "id": "old_history",
+      "label": "Earlier chat history",
+      "support": "partial",
+      "detail": "Requests a bounded snapshot of recent chats from the phone. A known historical message can anchor a request for an older page. Phone fulfillment and completeness vary.",
+      "operations": [
+        "whatsapp_list_history_chats",
+        "whatsapp_search_history",
+        "whatsapp_read_history",
+        "whatsapp_request_older_history",
+        "whatsapp_request_history_items"
+      ]
+    },
+    {
+      "id": "send_text",
+      "label": "Sending text",
+      "support": "supported",
+      "detail": "Sends text to a known conversation. Sending to a group or contact discovered through a directory also requires that directory permission.",
+      "operations": [
+        "send_message"
+      ]
+    },
+    {
+      "id": "chat_pins",
+      "label": "Pinned chats",
+      "support": "partial",
+      "detail": "Read synced pinned/archived chat flags, update supported settings and inspect metadata from the phone.",
+      "operations": [
+        "whatsapp_get_chat_settings",
+        "whatsapp_organize_chat",
+        "whatsapp_history_details"
+      ]
+    },
+    {
+      "id": "message_pins",
+      "label": "Pinned messages",
+      "support": "partial",
+      "detail": "Observe new pins, pin or unpin a known message and read available historical pin evidence.",
+      "operations": [
+        "whatsapp_list_observed_pins",
+        "whatsapp_pin_message",
+        "whatsapp_history_details"
+      ]
+    },
+    {
+      "id": "status_updates",
+      "label": "WhatsApp Status updates",
+      "support": "partial",
+      "detail": "Read delivered and unexpired Status text, authors, and available media; publish text or media to the configured audience. Requests a phone snapshot, but a complete feed is not guaranteed.",
+      "operations": [
+        "whatsapp_list_statuses",
+        "whatsapp_fetch_status_snapshot",
+        "whatsapp_download_status_media",
+        "whatsapp_publish_text_status",
+        "whatsapp_publish_media_status",
+        "whatsapp_list_status_activity"
+      ]
+    },
+    {
+      "id": "receipts",
+      "label": "Message receipts",
+      "support": "partial",
+      "detail": "Check observed receipts and available per-recipient metadata from a phone snapshot for known outgoing messages. Absence is unknown.",
+      "operations": [
+        "get_message_receipt",
+        "whatsapp_history_details"
+      ]
+    },
+    {
+      "id": "media",
+      "label": "Media and attachments",
+      "support": "partial",
+      "detail": "Opens or sends supported attachments up to 1 MiB. A download requires an observed rich-message reference and available WhatsApp media.",
+      "operations": [
+        "whatsapp_send_media",
+        "whatsapp_list_message_items",
+        "whatsapp_download_media"
+      ]
+    },
+    {
+      "id": "community_groups",
+      "label": "Community subgroups",
+      "support": "partial",
+      "detail": "Lists groups returned by WhatsApp for an authorized community, including announcement group information when provided.",
+      "operations": [
+        "whatsapp_list_community_groups",
+        "whatsapp_list_community_members"
+      ]
+    },
+    {
+      "id": "group_members",
+      "label": "Group participants and roles",
+      "support": "partial",
+      "detail": "Reads current participant and role information returned by WhatsApp for an authorized group.",
+      "operations": [
+        "whatsapp_list_group_members"
+      ]
+    },
+    {
+      "id": "group_management",
+      "label": "Group management",
+      "support": "partial",
+      "detail": "Group and community changes use the connected member’s own role. Includes join requests, invitations and participant management.",
+      "operations": [
+        "whatsapp_manage_group",
+        "whatsapp_list_join_requests",
+        "whatsapp_get_group_invite"
+      ]
+    },
+    {
+      "id": "quoted_replies",
+      "label": "Quoted replies and forwarding",
+      "support": "partial",
+      "detail": "Send a quoted reply or forward eligible known text/media when the original provider key is available.",
+      "operations": [
+        "whatsapp_send_reply",
+        "whatsapp_forward_message"
+      ]
+    },
+    {
+      "id": "reactions",
+      "label": "Reactions",
+      "support": "partial",
+      "detail": "Send, change or remove an emoji reaction to a known message. Phone history can include reaction evidence.",
+      "operations": [
+        "whatsapp_react",
+        "whatsapp_history_details"
+      ]
+    },
+    {
+      "id": "message_changes",
+      "label": "Editing and deleting messages",
+      "support": "partial",
+      "detail": "Edit or revoke a known outgoing message subject to WhatsApp rules.",
+      "operations": [
+        "whatsapp_edit_message",
+        "whatsapp_revoke_message"
+      ]
+    },
+    {
+      "id": "polls",
+      "label": "Polls and votes",
+      "support": "partial",
+      "detail": "Create polls, vote and retrieve results for known polls and observed votes. Results can be incomplete.",
+      "operations": [
+        "whatsapp_create_poll",
+        "whatsapp_vote_poll",
+        "whatsapp_poll_results"
+      ]
+    },
+    {
+      "id": "chat_organization",
+      "label": "Organizing chats and messages",
+      "support": "partial",
+      "detail": "Pin, archive, mute or mark chats and change eligible message stars/pins; historical flags depend on the snapshot.",
+      "operations": [
+        "whatsapp_organize_chat",
+        "whatsapp_history_details",
+        "whatsapp_star_message",
+        "whatsapp_pin_message"
+      ]
+    },
+    {
+      "id": "channels",
+      "label": "WhatsApp Channels",
+      "support": "partial",
+      "detail": "Read followed channels and their available updates. Create, follow, mute or react with separate management access.",
+      "operations": [
+        "whatsapp_list_channels",
+        "whatsapp_read_channel",
+        "whatsapp_manage_channel"
+      ]
+    },
+    {
+      "id": "presence",
+      "label": "Presence and typing",
+      "support": "partial",
+      "detail": "Check or set presence and typing indicators subject to WhatsApp privacy and event availability.",
+      "operations": [
+        "whatsapp_get_presence",
+        "whatsapp_set_presence"
+      ]
+    },
+    {
+      "id": "privacy_controls",
+      "label": "Privacy and block settings",
+      "support": "partial",
+      "detail": "Read available privacy settings and blocked contacts. Change supported settings, disappearing timer or block list with management access.",
+      "operations": [
+        "whatsapp_get_privacy",
+        "whatsapp_list_blocked",
+        "whatsapp_set_privacy",
+        "whatsapp_set_chat_timer"
+      ]
+    },
+    {
+      "id": "rich_messages",
+      "label": "Other message types",
+      "support": "partial",
+      "detail": "Sends supported static location, contact cards and media; opens eligible observed rich items. Formats outside the listed tools remain unsupported.",
+      "operations": [
+        "whatsapp_list_message_items",
+        "whatsapp_send_contact",
+        "whatsapp_send_location",
+        "whatsapp_create_event",
+        "whatsapp_respond_to_event",
+        "whatsapp_send_media"
+      ]
+    },
+    {
+      "id": "calls",
+      "label": "Voice and video calls",
+      "support": "partial",
+      "detail": "Read available call log records and observe incoming call events. Decline a currently ringing call. The linked-device library has no calling media engine for starting, answering or carrying audio/video.",
+      "operations": [
+        "whatsapp_list_calls",
+        "whatsapp_fetch_call_snapshot",
+        "whatsapp_reject_call"
+      ]
+    }
   ],
-  "pairing_methods": ["qr"]
+  "pairing_methods": [
+    "qr"
+  ]
 }

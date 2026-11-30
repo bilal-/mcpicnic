@@ -24,6 +24,15 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 		return nil, unavailable
 	}
 	self := identity.jid.String()
+	if isHistoryOperation(op) {
+		return d.executeHistory(ctx, grant, op, in)
+	}
+	if isAccountAction(op) {
+		return d.executeAccountAction(ctx, grant, op, in)
+	}
+	if isFeedOperation(op) {
+		return d.executeFeed(ctx, grant, op, in)
+	}
 	if k, ok := operationDirectory(op); ok {
 		return d.listDirectory(ctx, k, grant, in)
 	}
@@ -34,6 +43,9 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 	// directory handle expires; the send path rejects any fresh dispatch.
 	if in.directoryExpired && op != "send_message" {
 		return nil, missing
+	}
+	if isMessageAction(op) {
+		return d.executeMessageAction(ctx, grant, op, in)
 	}
 	if isObservedOperation(op) {
 		return d.executeObserved(ctx, grant, op, in)
@@ -63,23 +75,41 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 	if op != "send_message" {
 		return d.archive.read(ctx, self, grant, op, in)
 	}
-	return d.archive.send(ctx, self, grant, in, d.Status() == "ready", func(ctx context.Context, address, text string) (string, error) {
+	if in.directoryJID == "" {
+		if chat, ok := d.historyChatJID(grant, in.Conversation); ok {
+			in.directoryJID = chat.String()
+		}
+	}
+	preserveContent := false
+	key := d.archive.mac("send", grant, in.Key)
+	result, err := d.archive.send(ctx, self, grant, in, d.Status() == "ready", func(ctx context.Context, address, text string) (string, error) {
 		jid, err := types.ParseJID(address)
 		if err != nil {
 			return "", err
 		}
-		response, err := d.client.SendMessage(ctx, jid, &waE2E.Message{Conversation: proto.String(text)})
+		msg := &waE2E.Message{Conversation: proto.String(text)}
+		protected, err := d.applyChatTimer(ctx, jid, msg)
 		if err != nil {
-			return "", err
+			return "", &feedPreflight{unavailable}
 		}
-		return response.ID, nil
-	})
+		state, seconds := sendTimerState(protected, msg)
+		if err = d.archive.recordSendTimer(ctx, key, state, seconds); err != nil {
+			return "", &feedPreflight{unavailable}
+		}
+		preserveContent = !protected
+		response, err := d.client.SendMessage(ctx, jid, msg)
+		return response.ID, err
+	}, func() bool { return preserveContent })
+	if err != nil {
+		return nil, err
+	}
+	return d.archive.decorateSendTimer(ctx, key, result.(sent)), nil
 }
 
 // Only live, ordinary text in direct or group chats enters the local index.
 // History sync, quoted contents, media and service messages aren't traversed.
 func (d *whatsappDevice) indexEvent(ctx context.Context, e *events.Message) {
-	if !d.archive.active.Load() || e == nil || e.Message == nil || e.SourceWebMsg != nil {
+	if !d.archive.active.Load() || e == nil || e.Message == nil || e.SourceWebMsg != nil || d.skipUncertainOutgoing(ctx, e) {
 		return
 	}
 	jid := d.chatJID(e.Info.Chat)

@@ -88,3 +88,6 @@ Before an implementation is called compatible, exercise these cases with synthet
 5. Restart the adapter, page through partial history, then unlink during reconnect. Confirm the session resumes once after restart and stays disconnected after unlink.
 6. Inspect network traffic and persisted data during pairing, reads, sends, and failures. Verify no telemetry is emitted and that failed calls leave no search or message content in logs.
 7. Grant a read-and-send preset on one connection, register a new product action, and confirm direct calls to it fail until the user explicitly grants its exact capability. A label change, matching prefix, or grant on another connection cannot authorize it.
+
+
+Extended WhatsApp actions have individual contract entries in the account, history, message and feed catalogs. The tool schema registry references those entries through relative JSON Schema references. Clients should resolve those references relative to `contracts/tools.schema.json`. Each entry declares its input and result schemas, exact permissions, effects and consent copy. A call whose provider outcome is uncertain returns `delivery_unknown`; the original action key must be reused. Partial history, receipt, Status, poll and call results must retain their coverage and evidence state through every assistant integration.

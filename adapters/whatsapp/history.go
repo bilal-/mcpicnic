@@ -1,0 +1,613 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"slices"
+	"strings"
+	"time"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/proto/waWeb"
+	"go.mau.fi/whatsmeow/types"
+)
+
+const historyCacheLifetime = 10 * time.Minute
+
+type historicalText struct {
+	row  message
+	info types.MessageInfo
+}
+type historicalChat struct {
+	thread
+	jid types.JID
+}
+type historySession struct {
+	grant                             string
+	deletedDirect                     map[string]bool
+	expired                           bool
+	aliases                           map[string]string
+	rich                              map[string]*historyRichRequest
+	details                           *historyMetadata
+	id                                string
+	expires, pendingUntil, retryAfter time.Time
+	timer                             *time.Timer
+	seq                               int
+	state                             string
+	chats                             map[string]historicalChat
+	texts                             map[string]historicalText
+	blockedChats, blockedMessages     map[string]bool
+	older                             map[string]*olderRequest
+	bytes                             int
+}
+type olderRequest struct {
+	anchor, state string
+	until         time.Time
+}
+
+type historyState struct {
+	Coverage string `json:"history_coverage"`
+	State    string `json:"sync_state"`
+}
+type historicalTexts struct {
+	historyState
+	Messages []message `json:"messages"`
+	Cursor   string    `json:"next_cursor,omitempty"`
+}
+type historicalThreads struct {
+	historyState
+	Threads []thread `json:"threads"`
+	Cursor  string   `json:"next_cursor,omitempty"`
+}
+
+func isHistoryOperation(op string) bool {
+	switch op {
+	case "whatsapp_list_history_chats", "whatsapp_read_history", "whatsapp_search_history", "whatsapp_request_older_history", "whatsapp_history_details", "whatsapp_request_history_items":
+		return true
+	}
+	return false
+}
+func (d *whatsappDevice) clearHistory() {
+	h := &d.historical
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, s := range h.sessions {
+		s.timer.Stop()
+	}
+	for _, f := range h.flights {
+		f.timer.Stop()
+		f.cancel()
+	}
+	h.sessions = nil
+	h.flights = nil
+}
+func (d *whatsappDevice) expireHistoryLocked(grant string, s *historySession) {
+	h := &d.historical
+	if h.sessions[grant] != s {
+		return
+	}
+	delete(h.sessions, grant)
+	s.expired = true
+	s.timer.Stop()
+	for id, f := range h.flights {
+		if f.grant == grant && (f.purpose == "history-recent" || strings.HasPrefix(f.purpose, "history-older:") || f.purpose == "history-details" || strings.HasPrefix(f.purpose, "history-rich:")) {
+			f.timer.Stop()
+			f.cancel()
+			delete(h.flights, id)
+		}
+	}
+}
+func (d *whatsappDevice) historySessionLocked(grant string, now time.Time) (*historySession, bool, error) {
+	h := &d.historical
+	if h.sessions == nil {
+		h.sessions = make(map[string]*historySession)
+	}
+	if s := h.sessions[grant]; s != nil {
+		if now.Before(s.expires) {
+			return s, false, nil
+		}
+		d.expireHistoryLocked(grant, s)
+	}
+	if len(h.sessions) >= 4 {
+		return nil, false, unavailable
+	}
+	var nonce [12]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, false, unavailable
+	}
+	s := &historySession{grant: grant, deletedDirect: make(map[string]bool), aliases: make(map[string]string), id: base64.RawURLEncoding.EncodeToString(nonce[:]), expires: now.Add(historyCacheLifetime), state: "pending", pendingUntil: now.Add(historyResponseWindow),
+		chats: make(map[string]historicalChat), texts: make(map[string]historicalText), blockedChats: make(map[string]bool), blockedMessages: make(map[string]bool), older: make(map[string]*olderRequest)}
+	h.sessions[grant] = s
+	s.timer = time.AfterFunc(historyCacheLifetime, func() { h.mu.Lock(); defer h.mu.Unlock(); d.expireHistoryLocked(grant, s) })
+	return s, true, nil
+}
+func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, in opInput) (any, error) {
+	if grant == "" {
+		return nil, denied
+	}
+	// A directory handle still requires its companion directory permission.
+	if _, ok := handleDirectory(in.Conversation); ok {
+		if err := d.archive.resolveDirectory(grant, &in); err != nil {
+			return nil, err
+		}
+		if in.directoryExpired {
+			return nil, missing
+		}
+		if j, err := types.ParseJID(in.directoryJID); err == nil && directJID(j) && d.directory != nil {
+			if alt, err := d.directory.alternate(ctx, j); err == nil && directJID(alt) && alt.Server != j.Server {
+				in.directoryAltID = d.archive.threadID(alt.ToNonAD().String())
+			}
+		}
+	}
+	if op == "whatsapp_request_history_items" {
+		return d.executeHistoricalItems(ctx, grant, in)
+	}
+	if op == "whatsapp_history_details" {
+		return d.executeHistoryDetails(ctx, grant, in)
+	}
+	h := &d.historical
+	now := d.archive.now()
+	h.mu.Lock()
+	s, newSession, err := d.historySessionLocked(grant, now)
+	if err != nil {
+		h.mu.Unlock()
+		return nil, err
+	}
+	in.Conversation = s.resolveChat(in.Conversation, in.directoryAltID)
+	if s.state == "pending" && !now.Before(s.pendingUntil) {
+		s.state = "timed_out"
+		s.retryAfter = now.Add(15 * time.Second)
+	}
+	var request *waE2E.Message
+	var typ waE2E.HistorySyncType
+	purpose, chatID := "history-recent", ""
+	var earlier *olderRequest
+	retry := s.seq < 3 && (s.state == "failed" || s.state == "timed_out") && !s.retryAfter.IsZero() && !now.Before(s.retryAfter)
+	if newSession || (s.seq == 0 && s.state != "received") || retry {
+		request = recentHistoryRequest()
+		typ = waE2E.HistorySyncType_RECENT_CONVERSATIONS_ON_DEMAND
+	} else if op == "whatsapp_request_older_history" && s.state != "pending" {
+		var oldest *types.MessageInfo
+		for _, t := range s.texts {
+			if t.row.Conversation == in.Conversation && (oldest == nil || t.info.Timestamp.Before(oldest.Timestamp) || t.info.Timestamp.Equal(oldest.Timestamp) && t.info.ID < oldest.ID) {
+				info := t.info
+				oldest = &info
+			}
+		}
+		if oldest == nil {
+			h.mu.Unlock()
+			return nil, missing
+		}
+		earlier = s.older[in.Conversation]
+		if earlier != nil && earlier.state == "pending" && !now.Before(earlier.until) {
+			earlier.state = "timed_out"
+		}
+		if earlier == nil || earlier.state != "pending" && (earlier.anchor != oldest.ID || earlier.state == "failed" || earlier.state == "timed_out") {
+			earlier = &olderRequest{oldest.ID, "pending", now.Add(historyResponseWindow)}
+			s.older[in.Conversation] = earlier
+			request = (&whatsmeow.Client{}).BuildHistorySyncRequest(oldest, 50)
+			typ = waE2E.HistorySyncType_ON_DEMAND
+			purpose = "history-older:" + in.Conversation
+			chatID = in.Conversation
+		}
+	}
+	if request != nil && earlier == nil {
+		s.seq++
+		s.state = "pending"
+		s.pendingUntil = now.Add(historyResponseWindow)
+	}
+	seq := s.seq
+	h.mu.Unlock()
+	if request != nil {
+		err = d.requestHistorySnapshot(ctx, grant, purpose, request, typ, func(blob *waHistorySync.HistorySync) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.sessions[grant] != s || !d.archive.now().Before(s.expires) {
+				return
+			}
+			d.mergeHistory(s, blob, chatID)
+			if earlier != nil {
+				earlier.state = "received"
+			} else if s.seq == seq {
+				s.state = "received"
+			}
+		})
+		if err != nil {
+			h.mu.Lock()
+			if earlier != nil {
+				earlier.state = "failed"
+			} else if s.seq == seq && s.state == "pending" {
+				s.state = "failed"
+				s.retryAfter = d.archive.now().Add(15 * time.Second)
+			}
+			h.mu.Unlock()
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sessions[grant] != s {
+		return nil, unavailable
+	}
+	return d.historyResult(s, grant, op, in)
+}
+func (d *whatsappDevice) historyResult(s *historySession, grant, op string, in opInput) (any, error) {
+	in.Conversation = s.resolveChat(in.Conversation, in.directoryAltID)
+	state := historyState{"partial", s.state}
+	if recent := s.older[in.Conversation]; recent != nil {
+		if recent.state == "pending" && !d.archive.now().Before(recent.until) {
+			recent.state = "timed_out"
+		}
+		state.State = recent.state
+	}
+	if op == "whatsapp_request_older_history" {
+		return state, nil
+	}
+	scope := d.archive.mac("phone-history", grant, s.id, op, in.Conversation, in.Query)
+	p, err := d.archive.position(scope, in.Cursor)
+	if err != nil {
+		return nil, err
+	}
+	if in.Limit < 1 || in.Limit > 100 {
+		return nil, invalid
+	}
+	if op == "whatsapp_list_history_chats" {
+		out := historicalThreads{historyState: state, Threads: []thread{}}
+		list := make([]thread, 0, len(s.chats))
+		for _, c := range s.chats {
+			if c.ID > p.ID {
+				list = append(list, c.thread)
+			}
+		}
+		slices.SortFunc(list, func(a, b thread) int { return strings.Compare(a.ID, b.ID) })
+		if len(list) > in.Limit {
+			list = list[:in.Limit]
+			out.Cursor = d.archive.cursor(scope, position{ID: list[len(list)-1].ID})
+		}
+		out.Threads = list
+		return out, nil
+	}
+
+	out := historicalTexts{historyState: state, Messages: []message{}}
+	list := []historicalText{}
+	query := strings.ToLower(in.Query)
+	for _, t := range s.texts {
+		ms := t.info.Timestamp.UnixMilli()
+		if op == "whatsapp_read_history" && t.row.Conversation != in.Conversation {
+			continue
+		}
+		if op == "whatsapp_search_history" && !strings.Contains(strings.ToLower(t.row.Text), query) {
+			continue
+		}
+		if p.ID != "" && (ms > p.TS || ms == p.TS && t.row.ID >= p.ID) {
+			continue
+		}
+		list = append(list, t)
+	}
+	slices.SortFunc(list, func(a, b historicalText) int {
+		if delta := b.info.Timestamp.Compare(a.info.Timestamp); delta != 0 {
+			return delta
+		}
+		return strings.Compare(b.row.ID, a.row.ID)
+	})
+	if len(list) > in.Limit {
+		list = list[:in.Limit]
+		last := list[len(list)-1]
+		out.Cursor = d.archive.cursor(scope, position{TS: last.info.Timestamp.UnixMilli(), ID: last.row.ID})
+	}
+	for _, t := range list {
+		out.Messages = append(out.Messages, t.row)
+	}
+	return out, nil
+}
+func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.HistorySync, onlyChat string) {
+	for _, c := range blob.GetConversations() {
+		if s.expired {
+			return
+		}
+		jid, err := types.ParseJID(c.GetID())
+		if err != nil || jid.Device != 0 || len(jid.User) > 128 || jid.User == "" || (!directJID(jid) && jid.Server != types.GroupServer) {
+			continue
+		}
+		jid = d.chatJID(jid)
+		id := d.archive.threadID(jid.String())
+		alt := historyConversationAlternate(c, jid)
+		altID := ""
+		if !alt.IsEmpty() {
+			altID = d.archive.threadID(alt.String())
+		}
+		if onlyChat != "" && id != onlyChat && altID != onlyChat || s.blockedChats[id] || (altID != "" && s.blockedChats[altID]) {
+			continue
+		}
+		if !c.GetLocked() && c.EphemeralExpiration != nil && c.EphemeralSettingTimestamp != nil {
+			if timers, ok := any(d).(interface {
+				observeConversationTimer(context.Context, *waHistorySync.Conversation)
+			}); ok {
+				timers.observeConversationTimer(context.Background(), c)
+			}
+		}
+		if c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetIsParentGroup() {
+			d.removeHistoricalChat(s, id)
+			continue
+		}
+		chat, ok := s.chats[id]
+		if !ok && len(s.chats) >= 1000 {
+			continue
+		}
+		label := c.GetDisplayName()
+		if label == "" {
+			label = c.GetName()
+		}
+		if label == "" {
+			label = chat.Label
+		}
+		if label == "" {
+			label = "Chat " + id[:6]
+		}
+		s.chats[id] = historicalChat{thread: thread{id, bounded(label, 192)}, jid: jid}
+		if alt := historyConversationAlternate(c, jid); !alt.IsEmpty() {
+			s.aliases[d.archive.threadID(alt.String())] = id
+		}
+		for _, entry := range c.GetMessages() {
+			w := entry.GetMessage()
+			key := w.GetKey()
+			if w == nil || key == nil || len(key.GetID()) > 256 || key.GetID() == "" {
+				continue
+			}
+			if !matchesHistoryJID(c, key.GetRemoteJID()) {
+				continue
+			}
+			pm := w.GetMessage().GetProtocolMessage()
+			if pm != nil && (pm.GetType() == waE2E.ProtocolMessage_REVOKE || pm.GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT) {
+				if matchesHistoryJID(c, pm.GetKey().GetRemoteJID()) {
+					d.removeHistoricalText(s, d.archive.messageID(jid.String(), pm.GetKey().GetID()))
+				}
+				continue
+			}
+			mid := d.archive.messageID(jid.String(), key.GetID())
+			if w.GetRevokeMessageTimestamp() != 0 || w.GetMessageStubType() == waWeb.WebMessageInfo_REVOKE {
+				d.removeHistoricalText(s, mid)
+				continue
+			}
+			if s.blockedMessages[mid] || directJID(jid) && s.deletedDirect[key.GetID()] || !alt.IsEmpty() && s.blockedMessages[d.archive.messageID(alt.String(), key.GetID())] || w.GetMessageTimestamp() == 0 || w.GetMessageTimestamp() > uint64(d.archive.now().Add(time.Minute).Unix()) {
+				continue
+			}
+			text := historicalBody(w)
+			if text == "" {
+				continue
+			}
+			if _, exists := s.texts[mid]; exists {
+				continue
+			}
+			text = bounded(text, 16384)
+			if len(s.texts) >= 5000 || s.bytes+len(text) > 8<<20 {
+				continue
+			}
+			fromMe := key.GetFromMe()
+			sender := w.GetPushName()
+			if sender == "" {
+				sender = "Participant"
+			}
+			if fromMe {
+				sender = "You"
+			}
+			senderJID := jid
+			if jid.Server == types.GroupServer {
+				senderJID, _ = types.ParseJID(key.GetParticipant())
+				if senderJID.IsEmpty() {
+					senderJID, _ = types.ParseJID(w.GetParticipant())
+				}
+			}
+			if fromMe {
+				senderJID = d.self.Load().jid
+			}
+			at := time.Unix(int64(w.GetMessageTimestamp()), 0).UTC()
+			info := types.MessageInfo{ID: key.GetID(), Timestamp: at, MessageSource: types.MessageSource{Chat: jid, Sender: senderJID, IsFromMe: fromMe, IsGroup: jid.Server == types.GroupServer}}
+			s.texts[mid] = historicalText{message{mid, id, bounded(sender, 192), at.Format(time.RFC3339Nano), text}, info}
+			s.bytes += len(text)
+		}
+	}
+}
+func historicalBody(w *waWeb.WebMessageInfo) string {
+	if w == nil || w.GetMessageStubType() != waWeb.WebMessageInfo_UNKNOWN || w.GetEphemeralStartTimestamp() != 0 || w.GetEphemeralDuration() != 0 || w.GetEphemeralExpirationTimestamp() != 0 || w.GetKeepInChat() != nil || w.GetEphemeralOutOfSync() {
+		return ""
+	}
+	m := w.GetMessage()
+	if m == nil {
+		return ""
+	}
+	if c := m.GetExtendedTextMessage().GetContextInfo(); c.GetExpiration() != 0 || c.GetEphemeralSettingTimestamp() != 0 {
+		return ""
+	}
+	// Only unwrapped ordinary plain text. Never traverse view-once, ephemeral,
+	// edited, media, or quoted messages embedded in the payload.
+	if m.GetConversation() != "" && onlyPayload(m, "conversation") {
+		return m.GetConversation()
+	}
+	if onlyPayload(m, "extendedTextMessage") {
+		return m.GetExtendedTextMessage().GetText()
+	}
+	return ""
+}
+func (d *whatsappDevice) removeHistoricalText(s *historySession, id string) {
+	if s.expired {
+		return
+	}
+	if len(s.blockedMessages) >= 5000 {
+		d.expireHistoryLocked(s.grant, s)
+		return
+	}
+	if s.details != nil {
+		s.details.removeMessage(id)
+	}
+	s.blockedMessages[id] = true
+	if t, ok := s.texts[id]; ok {
+		delete(s.texts, id)
+		s.bytes -= len(t.row.Text)
+	}
+}
+func (d *whatsappDevice) removeHistoricalChat(s *historySession, id string) {
+	if s.expired {
+		return
+	}
+	if len(s.blockedChats) >= 1024 {
+		d.expireHistoryLocked(s.grant, s)
+		return
+	}
+	if s.details != nil {
+		delete(s.details.chats, id)
+	}
+	s.blockedChats[id] = true
+	delete(s.chats, id)
+	for mid, t := range s.texts {
+		if t.row.Conversation == id {
+			delete(s.texts, mid)
+			if s.details != nil {
+				s.details.removeMessage(mid)
+			}
+			s.bytes -= len(t.row.Text)
+		}
+	}
+}
+func (d *whatsappDevice) forgetHistoryChat(j types.JID) {
+	h := &d.historical
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.sessions) == 0 || j.IsEmpty() {
+		return
+	}
+	id := d.archive.threadID(d.chatJID(j).String())
+	for grant, s := range h.sessions {
+		if len(s.blockedChats) >= 1024 {
+			d.expireHistoryLocked(grant, s)
+			continue
+		}
+		if directJID(j) {
+			resolved := s.resolveChat(id, "")
+			if _, known := s.chats[resolved]; !known {
+				// A clear in an unmapped PN/LID representation could otherwise
+				// leave another representation of the same chat readable.
+				d.expireHistoryLocked(grant, s)
+				continue
+			}
+			if resolved != id {
+				d.removeHistoricalChat(s, resolved)
+			}
+		}
+		d.removeHistoricalChat(s, id)
+	}
+}
+func (d *whatsappDevice) forgetHistoryMessage(j types.JID, native string) {
+	h := &d.historical
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.sessions) == 0 || native == "" || len(native) > 256 || j.IsEmpty() {
+		return
+	}
+	id := d.archive.messageID(d.chatJID(j).String(), native)
+	for grant, s := range h.sessions {
+		if len(s.blockedMessages) >= 5000 {
+			d.expireHistoryLocked(grant, s)
+			continue
+		}
+		if directJID(j) {
+			s.deletedDirect[native] = true
+			// The same native stanza ID may arrive as a PN or LID before a
+			// phone mapping becomes available. Remove matching direct copies.
+			for otherID, text := range s.texts {
+				if text.info.ID == native && directJID(text.info.Chat) {
+					d.removeHistoricalText(s, otherID)
+				}
+			}
+		}
+		d.removeHistoricalText(s, id)
+	}
+}
+func (d *whatsappDevice) getHistoricalText(grant, chat, id string) (historicalText, bool) {
+	h := &d.historical
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[grant]
+	if s == nil || !d.archive.now().Before(s.expires) {
+		return historicalText{}, false
+	}
+	t, ok := s.texts[id]
+	return t, ok && t.row.Conversation == s.resolveChat(chat, "")
+}
+func (d *whatsappDevice) historyMessageReference(grant, chat, id string) (types.MessageInfo, bool) {
+	t, ok := d.getHistoricalText(grant, chat, id)
+	if !ok || t.info.IsGroup && !t.info.IsFromMe && !directJID(t.info.Sender) {
+		return types.MessageInfo{}, false
+	}
+	return t.info, true
+}
+func (d *whatsappDevice) historyMessageText(grant, chat, id string) (string, bool) {
+	t, ok := d.getHistoricalText(grant, chat, id)
+	if !ok {
+		return "", false
+	}
+	return t.row.Text, true
+}
+func (d *whatsappDevice) historyChatJID(grant, id string) (types.JID, bool) {
+	h := &d.historical
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[grant]
+	if s == nil || !d.archive.now().Before(s.expires) {
+		return types.EmptyJID, false
+	}
+	c, ok := s.chats[s.resolveChat(id, "")]
+	return c.jid, ok
+}
+
+func (s *historySession) resolveChat(id, alternate string) string {
+	if _, ok := s.chats[id]; ok {
+		return id
+	}
+	if mapped := s.aliases[id]; mapped != "" {
+		return mapped
+	}
+	if _, ok := s.chats[alternate]; ok {
+		return alternate
+	}
+	return id
+}
+
+// Only a phone-supplied counterpart explicitly attached to this conversation
+// can connect a PN and LID. Never compare just the user portion of two JIDs.
+func historyConversationAlternate(c *waHistorySync.Conversation, j types.JID) types.JID {
+	if !directJID(j) {
+		return types.EmptyJID
+	}
+	var raw string
+	if j.Server == types.DefaultUserServer {
+		if c.GetPnJID() != "" && c.GetPnJID() != j.String() {
+			return types.EmptyJID
+		}
+		raw = c.GetLidJID()
+	} else {
+		if c.GetLidJID() != "" && c.GetLidJID() != j.String() {
+			return types.EmptyJID
+		}
+		raw = c.GetPnJID()
+	}
+	alt, err := types.ParseJID(raw)
+	if err != nil || alt.Device != 0 || !directJID(alt) || alt.Server == j.Server || len(alt.User) > 128 {
+		return types.EmptyJID
+	}
+	return alt
+}
+
+func matchesHistoryJID(c *waHistorySync.Conversation, raw string) bool {
+	if raw == "" || raw == c.GetID() {
+		return true
+	}
+	j, err := types.ParseJID(c.GetID())
+	if err != nil {
+		return false
+	}
+	alt := historyConversationAlternate(c, j)
+	return !alt.IsEmpty() && raw == alt.String()
+}

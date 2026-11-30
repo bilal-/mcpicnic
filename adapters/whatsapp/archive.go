@@ -49,6 +49,8 @@ func openArchive(ctx context.Context, dir string) (*archive, error) {
 func (a *archive) init(ctx context.Context) error {
 	_, err := a.db.ExecContext(ctx, `
  CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1),secret BLOB NOT NULL,active INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS feed_actions(k TEXT PRIMARY KEY, intent TEXT NOT NULL, result TEXT NOT NULL, created INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS feed_actions_created ON feed_actions(created);
  CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,thread TEXT NOT NULL,jid TEXT NOT NULL,label TEXT NOT NULL,sender TEXT NOT NULL,ts INTEGER NOT NULL,body TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS messages_time ON messages(ts,id);
  CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread,ts,id);
@@ -77,6 +79,9 @@ func (a *archive) init(ctx context.Context) error {
 }
 func (a *archive) prune(ctx context.Context) error {
 	now := a.now()
+	if _, err := a.db.ExecContext(ctx, "DELETE FROM feed_actions WHERE created<?", now.Add(-dedupAge).Unix()); err != nil {
+		return err
+	}
 	if _, err := a.db.ExecContext(ctx, "DELETE FROM receipt_windows WHERE expires<=?", now.UnixMilli()); err != nil {
 		return err
 	}
@@ -295,7 +300,7 @@ func (a *archive) threads(ctx context.Context, self, scope string, p position, l
 
 type dispatchText func(context.Context, string, string) (string, error)
 
-func (a *archive) send(ctx context.Context, self, grant string, in opInput, ready bool, dispatch dispatchText) (any, error) {
+func (a *archive) send(ctx context.Context, self, grant string, in opInput, ready bool, dispatch dispatchText, mayIndex ...func() bool) (any, error) {
 	key := a.mac("send", grant, in.Key)
 	fp := a.mac("send-input", in.Conversation, in.Text)
 	tx, err := a.db.BeginTx(ctx, nil)
@@ -359,6 +364,15 @@ func (a *archive) send(ctx context.Context, self, grant string, in opInput, read
 	dispatchCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	id, err := dispatch(dispatchCtx, jid, in.Text)
+	var pre *feedPreflight
+	if errors.As(err, &pre) {
+		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if _, e := a.db.ExecContext(cleanup, "DELETE FROM sends WHERE key=? AND result=''", key); e != nil {
+			return nil, uncertain
+		}
+		return nil, pre.err
+	}
 	if err != nil || id == "" {
 		return nil, uncertain
 	}
@@ -370,6 +384,8 @@ func (a *archive) send(ctx context.Context, self, grant string, in opInput, read
 	}
 	// Messages sent from this linked device need not arrive as incoming events.
 	// Make acknowledged outbound text visible only in an already active index.
-	_ = a.put(saveCtx, jid, id, "", "You", in.Text, now, true)
+	if len(mayIndex) == 0 || mayIndex[0]() {
+		_ = a.put(saveCtx, jid, id, "", "You", in.Text, now, true)
+	}
 	return sent{"accepted", opaque}, nil
 }

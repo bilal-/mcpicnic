@@ -9,6 +9,8 @@ from copy import deepcopy
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker, ValidationError
+from referencing import Registry
+from referencing.jsonschema import DRAFT202012
 
 
 ROOT = Path(__file__).resolve().parent
@@ -61,18 +63,45 @@ class CapabilityContract(unittest.TestCase):
         for path in (ROOT / "examples").glob("*.json"):
             check_manifest(load(path))
 
+    def test_extended_actions_have_resolvable_schemas_and_exact_authority(self):
+        base = "https://example.invalid/contracts/"
+        registry = Registry().with_resource(base + "tools.schema.json", DRAFT202012.create_resource(TOOLS))
+        manifest = load("examples/whatsapp.json")
+        assistant = load("examples/claude.json")
+        catalogs = {p.name: load(p.name) for p in ROOT.glob("*-actions.json")}
+        for path, catalog in catalogs.items():
+            registry = registry.with_resource(base + path, DRAFT202012.create_resource(catalog))
+        resolver = registry.resolver(base + "tools.schema.json")
+        for path, catalog in catalogs.items():
+            for name, action in catalog.items():
+                with self.subTest(name=name):
+                    self.assertIn(name, assistant["operations"])
+                    self.assertEqual(action["requires"], manifest["operations"][name])
+                    for side in ("input", "output"):
+                        ref = TOOLS["$defs"][name + "_" + side]["$ref"]
+                        self.assertEqual(resolver.lookup(ref).contents, action[side])
+                        Draft202012Validator.check_schema(action[side])
+                    self.assertIn("connection_id", action["input"]["required"])
+                    self.assertFalse(action["input"]["additionalProperties"])
+        # Validate across both an external action file and references back into shared tool types.
+        schema = {"$ref": base + "tools.schema.json#/$defs/whatsapp_search_history_output"}
+        validator = Draft202012Validator(schema, registry=registry)
+        validator.validate({"messages": [], "sync_state": "pending", "history_coverage": "partial"})
+        with self.assertRaises(ValidationError):
+            validator.validate({"messages": [], "sync_state": "received", "history_coverage": "complete"})
+
     def test_new_product_action_does_not_expand_old_grant(self):
         manifest = load("examples/whatsapp.json")
         existing_grant = frozenset(manifest["capabilities"])
-        manifest["capabilities"]["whatsapp.react"] = {
+        manifest["capabilities"]["whatsapp.future_feature"] = {
             "label": "React",
             "description": "React to a message in this inbox.",
         }
-        manifest["operations"]["whatsapp_react"] = ["whatsapp.react"]
+        manifest["operations"]["whatsapp_future_feature"] = ["whatsapp.future_feature"]
         check_manifest(manifest)
-        requirements = set(manifest["operations"]["whatsapp_react"])
+        requirements = set(manifest["operations"]["whatsapp_future_feature"])
         self.assertFalse(requirements <= existing_grant)
-        self.assertTrue(requirements <= existing_grant.union({"whatsapp.react"}))
+        self.assertTrue(requirements <= existing_grant.union({"whatsapp.future_feature"}))
 
     def test_unknown_or_underprotected_operations(self):
         base = load("examples/whatsapp.json")

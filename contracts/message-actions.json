@@ -1,0 +1,1182 @@
+{
+  "whatsapp_list_message_items": {
+    "title": "Read recent WhatsApp message items",
+    "description": "Open a 30-minute observation window in one known chat. List up to 100 recently observed plain texts, attachment descriptors, polls, rich-message summaries and reaction totals. Read another page by increasing limit; the cache is bounded and partial. Downloading media requires its own permission.",
+    "capabilities": {
+      "whatsapp.message_items_read": "Read recent rich messages"
+    },
+    "requires": [
+      "messaging.read",
+      "whatsapp.message_items_read"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "starred_only": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "coverage": {
+          "type": "string",
+          "enum": [
+            "partial"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "message_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "image",
+                  "video",
+                  "audio",
+                  "document",
+                  "sticker",
+                  "poll",
+                  "location",
+                  "contact",
+                  "event",
+                  "interactive"
+                ]
+              },
+              "outgoing": {
+                "type": "boolean"
+              },
+              "timestamp": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "text": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 4096
+              },
+              "filename": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 192
+              },
+              "mime_type": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 128
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "maxItems": 12
+              },
+              "selectable": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 12
+              },
+              "reactions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "emoji": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000
+                    }
+                  },
+                  "required": [
+                    "emoji",
+                    "count"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 100
+              },
+              "quoted_message_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "latitude": {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90
+              },
+              "longitude": {
+                "type": "number",
+                "minimum": -180,
+                "maximum": 180
+              },
+              "vcard": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 4096
+              },
+              "starred": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 1024
+              },
+              "starts_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "ends_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "buttons": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "maxItems": 32
+              },
+              "responses": {
+                "type": "object",
+                "properties": {
+                  "going": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  "not_going": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  "maybe": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  }
+                },
+                "required": [
+                  "going",
+                  "not_going",
+                  "maybe"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "message_id",
+              "kind",
+              "outgoing",
+              "timestamp"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "conversation_id",
+        "coverage",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "mutating": false,
+    "destructive": false
+  },
+  "whatsapp_send_reply": {
+    "title": "Reply to a specific WhatsApp message",
+    "description": "Send plain text with WhatsApp quoted-message context. The source must be available in recent message items or in this grant’s historical text cache.",
+    "capabilities": {
+      "whatsapp.replies_send": "Send quoted replies"
+    },
+    "requires": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.replies_send"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "message_id",
+        "text",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": false
+  },
+  "whatsapp_forward_message": {
+    "title": "Forward a WhatsApp message",
+    "description": "Forward an available ordinary text or attachment into a known destination conversation. Use its canonical conversation_id from list_threads or whatsapp_list_message_items.",
+    "capabilities": {
+      "whatsapp.forward": "Forward messages"
+    },
+    "requires": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.forward"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "target_conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "message_id",
+        "target_conversation_id",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": false
+  },
+  "whatsapp_edit_message": {
+    "title": "Edit an outgoing WhatsApp text",
+    "description": "Edit the user’s own text message within WhatsApp’s editing window.",
+    "capabilities": {
+      "whatsapp.edit": "Edit own messages"
+    },
+    "requires": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.edit"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "message_id",
+        "text",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": true
+  },
+  "whatsapp_revoke_message": {
+    "title": "Revoke an outgoing WhatsApp message",
+    "description": "Request deletion for everyone of an available outgoing message. WhatsApp controls revocation eligibility.",
+    "capabilities": {
+      "whatsapp.revoke": "Revoke own messages"
+    },
+    "requires": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.revoke"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "message_id",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": true
+  },
+  "whatsapp_react": {
+    "title": "React to a WhatsApp message",
+    "description": "Set a reaction on an available message. Send an empty emoji to remove the user’s reaction.",
+    "capabilities": {
+      "whatsapp.react": "Set reactions"
+    },
+    "requires": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.react"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "emoji": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "message_id",
+        "emoji",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": false
+  },
+  "whatsapp_create_poll": {
+    "title": "Create a WhatsApp poll",
+    "description": "Send a poll with two to twelve distinct options. Set max_choices to one for a single-choice poll.",
+    "capabilities": {
+      "whatsapp.poll_create": "Create polls"
+    },
+    "requires": [
+      "messaging.send",
+      "whatsapp.poll_create"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "maxItems": 12,
+          "minItems": 2
+        },
+        "max_choices": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "question",
+        "options",
+        "max_choices",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": false
+  },
+  "whatsapp_vote_poll": {
+    "title": "Vote on a WhatsApp poll",
+    "description": "Select options by their exact labels from an available poll. Send an empty list to clear your vote.",
+    "capabilities": {
+      "whatsapp.poll_vote": "Vote in polls"
+    },
+    "requires": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.poll_vote"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "maxItems": 12
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "message_id",
+        "options",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": false
+  },
+  "whatsapp_poll_results": {
+    "title": "Read observed WhatsApp poll results",
+    "description": "Return per-option counts for votes observed on an available poll. This is partial when earlier votes were not delivered to the linked device.",
+    "capabilities": {
+      "whatsapp.poll_read": "Read observed poll results"
+    },
+    "requires": [
+      "messaging.read",
+      "whatsapp.poll_read"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "message_id"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "coverage": {
+          "type": "string",
+          "enum": [
+            "partial"
+          ]
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "votes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              }
+            },
+            "required": [
+              "label",
+              "votes"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 12
+        }
+      },
+      "required": [
+        "coverage",
+        "question",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "mutating": false,
+    "destructive": false
+  },
+  "whatsapp_send_media": {
+    "title": "Send a WhatsApp attachment",
+    "description": "Upload and send up to 1 MiB of base64-encoded image, video, audio, document or WebP sticker bytes. The server accepts bytes only. For voice notes use audio/ogg and voice_note:true.",
+    "capabilities": {
+      "whatsapp.media_send": "Send attachments"
+    },
+    "requires": [
+      "messaging.send",
+      "whatsapp.media_send"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "media_type": {
+          "type": "string",
+          "enum": [
+            "image",
+            "video",
+            "audio",
+            "document",
+            "sticker"
+          ]
+        },
+        "mime_type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "data_base64": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1398104
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 192
+        },
+        "caption": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1024
+        },
+        "voice_note": {
+          "type": "boolean"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "media_type",
+        "mime_type",
+        "data_base64",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": false
+  },
+  "whatsapp_download_media": {
+    "title": "Download a WhatsApp attachment",
+    "description": "Return up to 1 MiB of an available received or sent attachment as base64 bytes. View-once, disappearing, deleted and expired content is excluded.",
+    "capabilities": {
+      "whatsapp.media_read": "Download attachments"
+    },
+    "requires": [
+      "messaging.read",
+      "whatsapp.media_read"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "message_id"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "mime_type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 192
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "data_base64": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1398104
+        }
+      },
+      "required": [
+        "mime_type",
+        "filename",
+        "size",
+        "data_base64"
+      ],
+      "additionalProperties": false
+    },
+    "mutating": false,
+    "destructive": false
+  },
+  "whatsapp_send_contact": {
+    "title": "Send a WhatsApp contact card",
+    "description": "Share a contact name and international phone number as a native contact card.",
+    "capabilities": {
+      "whatsapp.contacts_send": "Share contact cards"
+    },
+    "requires": [
+      "messaging.send",
+      "whatsapp.contacts_send"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "phone_number": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^\\+[1-9][0-9]{5,14}$"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "display_name",
+        "phone_number",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": false
+  },
+  "whatsapp_send_location": {
+    "title": "Send a WhatsApp location",
+    "description": "Share the provided static latitude and longitude with an optional place name and address.",
+    "capabilities": {
+      "whatsapp.locations_send": "Share static locations"
+    },
+    "requires": [
+      "messaging.send",
+      "whatsapp.locations_send"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "latitude": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "longitude": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "place_name": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "address": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 256
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "latitude",
+        "longitude",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": false
+  },
+  "whatsapp_star_message": {
+    "title": "Star or unstar a WhatsApp message",
+    "description": "Update the personal starred flag for a known message. The rich-item list can filter entries with observed or confirmed star state.",
+    "capabilities": {
+      "whatsapp.star": "Star or unstar messages"
+    },
+    "requires": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.star"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "starred": {
+          "type": "boolean"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "message_id",
+        "starred",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": false
+  },
+  "whatsapp_pin_message": {
+    "title": "Pin or unpin a WhatsApp message",
+    "description": "Pin a known message for 24, 168 or 720 hours. Set duration_hours to zero to unpin it for the chat.",
+    "capabilities": {
+      "whatsapp.pin": "Pin or unpin messages"
+    },
+    "requires": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.pin"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "duration_hours": {
+          "type": "integer",
+          "enum": [
+            0,
+            24,
+            168,
+            720
+          ]
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "message_id",
+        "duration_hours",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": false
+  },
+  "whatsapp_create_event": {
+    "title": "Create a WhatsApp group event",
+    "description": "Send a native event invitation in a group with its title, start, optional end and description.",
+    "capabilities": {
+      "whatsapp.event_create": "Create group events"
+    },
+    "requires": [
+      "messaging.send",
+      "whatsapp.event_create"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "starts_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ends_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1024
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "title",
+        "starts_at",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": false
+  },
+  "whatsapp_respond_to_event": {
+    "title": "RSVP to a WhatsApp group event",
+    "description": "Send an encrypted going, not going or maybe response for a known group event. Observed RSVP counts are partial.",
+    "capabilities": {
+      "whatsapp.event_rsvp": "Respond to group events"
+    },
+    "requires": [
+      "messaging.read",
+      "messaging.send",
+      "whatsapp.event_rsvp"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "connection_id": {
+          "$ref": "tools.schema.json#/$defs/Id"
+        },
+        "conversation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "response": {
+          "type": "string",
+          "enum": [
+            "going",
+            "not_going",
+            "maybe"
+          ]
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "connection_id",
+        "conversation_id",
+        "message_id",
+        "response",
+        "idempotency_key"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "$ref": "tools.schema.json#/$defs/send_message_output"
+    },
+    "mutating": true,
+    "destructive": false
+  }
+}
