@@ -1,5 +1,5 @@
 import { apps, assistants, discoveryTool, supportedOperations } from './catalog.mjs';
-import { connections, execute, failure, matches, success } from './adapters.mjs';
+import { connections, directoryAccess, execute, failure, matches, success } from './adapters.mjs';
 import { empty, hash, json, now, query, readBody, validToken } from './common.mjs';
 
 const modern = '2026-07-28';
@@ -153,12 +153,16 @@ async function toolRequest(call, req, env, grant, fetcher) {
     row.app_id,
     row.connection_id
   ).first();
-  if (
-    !current ||
-    !row.operations.get(params.name).required.every((id) => JSON.parse(current.permissions).includes(id))
-  )
+  const permissions = current ? JSON.parse(current.permissions) : [];
+  if (!row.operations.get(params.name).required.every((id) => permissions.includes(id)))
     return rpcResult(call.id, failure('access_denied'));
-  return rpcResult(call.id, await execute(env, grant, row, params.name, args, fetcher));
+  const directory = directoryAccess(
+    row.app_id,
+    args.conversation_id,
+    permissions.filter((id) => row.permissions.includes(id))
+  );
+  if (directory.denied) return rpcResult(call.id, failure('access_denied'));
+  return rpcResult(call.id, await execute(env, grant, row, params.name, args, fetcher, directory.capability));
 }
 export async function mcp(req, env, fetcher) {
   if (req.headers.has('Origin') && req.headers.get('Origin') !== new URL(req.url).origin) return json({}, 403);

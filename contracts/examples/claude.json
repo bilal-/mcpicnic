@@ -7,7 +7,11 @@
     "list_threads",
     "search_messages",
     "read_thread",
-    "send_message"
+    "send_message",
+    "whatsapp_list_groups",
+    "whatsapp_list_communities",
+    "whatsapp_list_contacts",
+    "get_message_receipt"
   ],
   "transport": "mcp-streamable-http",
   "setup_docs": "https://mcpicnic.com/guide#claude"

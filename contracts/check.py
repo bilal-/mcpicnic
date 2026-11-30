@@ -80,6 +80,26 @@ class CapabilityContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_manifest(base)
 
+    def test_whatsapp_directories_and_receipts_are_independent_of_message_access(self):
+        whatsapp = load("examples/whatsapp.json")
+        assistant = load("examples/claude.json")
+        expected = {
+            "whatsapp_list_groups": "whatsapp.groups_read",
+            "whatsapp_list_communities": "whatsapp.communities_read",
+            "whatsapp_list_contacts": "whatsapp.contacts_read",
+            "get_message_receipt": "whatsapp.receipts_read",
+        }
+        for name, required in expected.items():
+            with self.subTest(operation=name):
+                self.assertEqual(whatsapp["operations"][name], [required])
+                self.assertIn(name, assistant["operations"])
+                self.assertIn(name + "_input", TOOLS["$defs"])
+                self.assertIn(name + "_output", TOOLS["$defs"])
+        receipt = Draft202012Validator({**TOOLS, "$ref": "#/$defs/get_message_receipt_output"}, format_checker=FormatChecker())
+        receipt.validate({"state": "unknown", "audience": "unknown", "coverage": "partial"})
+        with self.assertRaises(ValidationError):
+            receipt.validate({"state": "unread", "audience": "group", "coverage": "partial"})
+
     def test_discovery_uses_ids(self):
         permissions = Draft202012Validator({**TOOLS, "$ref": "#/$defs/Permissions"})
         permissions.validate(["messaging.read", "whatsapp.react"])

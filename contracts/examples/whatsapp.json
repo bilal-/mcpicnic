@@ -11,13 +11,33 @@
     "messaging.send": {
       "label": "Send messages",
       "description": "Send messages and replies from this inbox."
+    },
+    "whatsapp.groups_read": {
+      "label": "List joined groups",
+      "description": "See names of joined WhatsApp groups and their temporary conversation IDs."
+    },
+    "whatsapp.communities_read": {
+      "label": "List communities",
+      "description": "See names of joined WhatsApp communities. This does not reveal their members or messages."
+    },
+    "whatsapp.contacts_read": {
+      "label": "List WhatsApp contacts",
+      "description": "See named contacts available on this linked device and their temporary conversation IDs. A contact may have no previous chat."
+    },
+    "whatsapp.receipts_read": {
+      "label": "Check message receipts",
+      "description": "Start watching a known outgoing message and check its observed delivery or read receipts. A group receipt can reflect a single recipient."
     }
   },
   "operations": {
     "list_threads": ["messaging.read"],
     "search_messages": ["messaging.read"],
     "read_thread": ["messaging.read"],
-    "send_message": ["messaging.send"]
+    "send_message": ["messaging.send"],
+    "whatsapp_list_groups": ["whatsapp.groups_read"],
+    "whatsapp_list_communities": ["whatsapp.communities_read"],
+    "whatsapp_list_contacts": ["whatsapp.contacts_read"],
+    "get_message_receipt": ["whatsapp.receipts_read"]
   },
   "pairing_methods": ["qr"]
 }

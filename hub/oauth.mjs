@@ -456,13 +456,17 @@ async function grants(req, db, account, path) {
           created_at: new Date(row.created_at * 1000).toISOString(),
           connections: []
         });
-      if (row.connection_id)
+      if (row.connection_id) {
+        const permissions = JSON.parse(row.permissions);
+        const capabilities = (apps[row.app_id]?.capabilities ?? []).filter((cap) => permissions.includes(cap.id));
         items.get(row.id).connections.push({
           app_id: row.app_id,
           connection_id: row.connection_id,
           label: row.label,
-          permissions: JSON.parse(row.permissions)
+          permissions,
+          capabilities
         });
+      }
     }
     return json({ grants: [...items.values()] });
   }

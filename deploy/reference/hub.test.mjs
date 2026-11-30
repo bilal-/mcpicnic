@@ -52,7 +52,23 @@ async function setup(t) {
       args = JSON.parse(init.body);
     assert.match(grant, /^[a-f0-9]{64}$/);
     assert(!Object.hasOwn(args, 'connection_id'));
-    calls.push({ grant, name, connection, args });
+    calls.push({
+      grant,
+      name,
+      connection,
+      args,
+      directoryCapability: headers.get('X-MCPicnic-Directory-Capability')
+    });
+    if (name.startsWith('whatsapp_list_')) {
+      const prefix = {
+        whatsapp_list_groups: 'wdg',
+        whatsapp_list_communities: 'wdm',
+        whatsapp_list_contacts: 'wdc'
+      }[name];
+      return Response.json({ items: [{ id: prefix + '.synthetic', label: 'Synthetic item' }] });
+    }
+    if (name === 'get_message_receipt')
+      return Response.json({ state: 'unknown', audience: 'unknown', coverage: 'partial' });
     if (name === 'send_message') return Response.json({ status: 'accepted', message_id: 'sent' });
     if (name === 'list_threads')
       return Response.json({
@@ -419,7 +435,10 @@ test('consent, grant enforcement and routing intersect each app with each assist
   };
   const claude = await s.register();
   const first = await consentView(claude);
-  assert.deepEqual(first.map['whatsapp:a1'], ['messaging.read', 'messaging.send']);
+  assert.deepEqual(
+    first.map['whatsapp:a1'],
+    apps.whatsapp.capabilities.map((capability) => capability.id)
+  );
   assert.deepEqual(first.map['notes:a1'], ['messaging.read']);
   assert.deepEqual(first.common, ['messaging.read']);
   const editor = await s.register('none', notesCallback);
@@ -462,4 +481,105 @@ test('consent, grant enforcement and routing intersect each app with each assist
     notesCalls.map((op) => op.path),
     ['/v1/connections/a1/operations/list_threads', '/v1/connections/a1/operations/edit_note']
   );
+});
+
+test('WhatsApp directories and receipt evidence require separate exact grants on each account', async (t) => {
+  const s = await setup(t),
+    client = await s.register();
+  const messaging = await s.grant(client, alice, [s.pick('a1', 'messaging.read', 'messaging.send')]);
+  const directories = await s.grant(client, alice, [
+    s.pick('a1', 'whatsapp.groups_read', 'whatsapp.communities_read', 'whatsapp.contacts_read')
+  ]);
+  const receipts = await s.grant(client, alice, [s.pick('a1', 'whatsapp.receipts_read')]);
+  const caps = ['messaging.read', 'messaging.send', 'whatsapp.groups_read', 'whatsapp.receipts_read'];
+  const combined = await s.grant(client, alice, [
+    s.pick('a1', ...caps),
+    s.pick('a2', 'messaging.send', 'whatsapp.contacts_read')
+  ]);
+  const tool = async (grant, name, args) =>
+    (await (await s.rpc(grant.access_token, 'tools/call', { name, arguments: args })).json()).result;
+  const tools = async (grant) =>
+    (await (await s.rpc(grant.access_token, 'tools/list')).json()).result.tools.map((entry) => entry.name);
+  const denied = async (grant, name, arguments_) => {
+    const result = await tool(grant, name, arguments_);
+    assert.equal(result.isError, true);
+    assert.equal(JSON.parse(result.content[0].text).code, 'access_denied');
+  };
+  const account = { connection_id: 'a1' };
+  const destination = { ...account, conversation_id: 'wdg.synthetic' };
+  const send = { ...destination, text: 'Synthetic', idempotency_key: 'one' };
+  const receipt = { ...destination, message_id: 'known' };
+  assert.deepEqual(await tools(messaging), [
+    'list_inboxes',
+    'list_threads',
+    'read_thread',
+    'search_messages',
+    'send_message'
+  ]);
+  assert.deepEqual(await tools(directories), [
+    'list_inboxes',
+    'whatsapp_list_communities',
+    'whatsapp_list_contacts',
+    'whatsapp_list_groups'
+  ]);
+  assert.deepEqual(await tools(receipts), ['get_message_receipt', 'list_inboxes']);
+  for (const name of ['whatsapp_list_groups', 'whatsapp_list_contacts', 'whatsapp_list_communities'])
+    await denied(messaging, name, account);
+  await denied(messaging, 'get_message_receipt', receipt);
+  await denied(messaging, 'send_message', send);
+  await denied(messaging, 'read_thread', destination);
+  await denied(directories, 'read_thread', destination);
+  await denied(directories, 'send_message', send);
+  await denied(receipts, 'get_message_receipt', receipt);
+  await denied(receipts, 'read_thread', destination);
+  await denied(receipts, 'send_message', send);
+  await denied(combined, 'send_message', { ...send, conversation_id: 'wdc.other-account' });
+  await denied(combined, 'send_message', { ...send, conversation_id: 'wdm.community' });
+  await denied(combined, 'send_message', { ...send, conversation_id: 'wdunknown.invalid' });
+  assert.equal(s.calls.length, 0);
+  assert.equal(
+    (await tool(directories, 'whatsapp_list_groups', account)).structuredContent.items[0].id,
+    'wdg.synthetic'
+  );
+  assert.equal(
+    (await tool(directories, 'whatsapp_list_communities', account)).structuredContent.items[0].id,
+    'wdm.synthetic'
+  );
+  assert.equal(
+    (await tool(directories, 'whatsapp_list_contacts', account)).structuredContent.items[0].id,
+    'wdc.synthetic'
+  );
+  assert.equal(
+    (await tool(receipts, 'get_message_receipt', { ...receipt, conversation_id: 'canonical' })).structuredContent
+      .state,
+    'unknown'
+  );
+  assert.equal((await tool(combined, 'get_message_receipt', receipt)).structuredContent.coverage, 'partial');
+  assert.equal((await tool(combined, 'read_thread', destination)).structuredContent.history_coverage, 'partial');
+  assert.equal((await tool(combined, 'send_message', send)).structuredContent.status, 'accepted');
+  assert.equal(
+    (await tool(combined, 'send_message', { ...send, connection_id: 'a2', conversation_id: 'wdc.target' }))
+      .structuredContent.status,
+    'accepted'
+  );
+  assert.deepEqual(
+    s.calls.map((call) => call.directoryCapability),
+    [
+      null,
+      null,
+      null,
+      null,
+      'whatsapp.groups_read',
+      'whatsapp.groups_read',
+      'whatsapp.groups_read',
+      'whatsapp.contacts_read'
+    ]
+  );
+  const stored = (await (await s.call('/api/grants', {}, alice)).json()).grants.find(
+    (grant) => grant.connections.length === 2
+  );
+  const enabled = stored.connections.find((row) => row.connection_id === 'a1');
+  assert.deepEqual(new Set(enabled.capabilities.map((cap) => cap.id)), new Set(caps));
+  assert(enabled.capabilities.every((cap) => cap.label && cap.description));
+  assert(!enabled.capabilities.some((cap) => cap.id === 'whatsapp.contacts_read'));
 });

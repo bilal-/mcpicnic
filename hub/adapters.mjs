@@ -2,7 +2,7 @@ import { hash, readBody, validConnection } from './common.mjs';
 import { apps } from './catalog.mjs';
 
 // New provider implementations register here. The HTTP origin and credentials are deployment configuration.
-async function whatsappRequest(env, subject, path, fetcher, grant, body) {
+async function whatsappRequest(env, subject, path, fetcher, grant, body, directoryCapability) {
   const upstream = new URL(env.WHATSAPP_ADAPTER_ORIGIN);
   if (upstream.protocol !== 'https:' || upstream.href !== upstream.origin + '/' || !env.WHATSAPP_ADAPTER_TOKEN)
     throw Error('Unconfigured adapter');
@@ -12,6 +12,7 @@ async function whatsappRequest(env, subject, path, fetcher, grant, body) {
     'X-MCPicnic-Owner': await hash('mcpicnic:whatsapp:' + subject)
   };
   if (grant) headers['X-MCPicnic-Grant'] = grant;
+  if (directoryCapability) headers['X-MCPicnic-Directory-Capability'] = directoryCapability;
   if (body) headers['Content-Type'] = 'application/json';
   return fetcher(new URL(path, upstream), {
     method: body ? 'POST' : 'GET',
@@ -118,12 +119,29 @@ export function matches(value, schema) {
       return false;
   }
 }
-export async function execute(env, grant, row, name, args, fetcher) {
+// Directory handles carry a distinct namespace; canonical conversation IDs have no dot.
+export function directoryAccess(appId, conversationId, permissions) {
+  if (appId !== 'whatsapp' || typeof conversationId !== 'string' || !conversationId.includes('.')) return {};
+  const namespace = conversationId.split('.', 1)[0];
+  const capability = { wdg: 'whatsapp.groups_read', wdc: 'whatsapp.contacts_read' }[namespace];
+  if (typeof capability !== 'string' || !permissions.includes(capability)) return { denied: true };
+  return { capability };
+}
+
+export async function execute(env, grant, row, name, args, fetcher, directoryCapability) {
   const mutating = name === 'send_message';
   try {
     const { connection_id, ...body } = args;
     const path = '/v1/connections/' + encodeURIComponent(row.connection_id) + '/operations/' + name;
-    const response = await providers[row.app_id].request(env, grant.subject, path, fetcher, grant.id, body);
+    const response = await providers[row.app_id].request(
+      env,
+      grant.subject,
+      path,
+      fetcher,
+      grant.id,
+      body,
+      directoryCapability
+    );
     const value = JSON.parse(await readBody(response, 4 * 1024 * 1024, 'application/json'));
     if (!response.ok) {
       const code = Object.hasOwn(errorMessages, value?.code ?? '')
@@ -136,7 +154,8 @@ export async function execute(env, grant, row, name, args, fetcher) {
     if (!matches(value, apps[row.app_id].operations[name].tool.outputSchema))
       return failure(mutating ? 'delivery_unknown' : 'temporarily_unavailable');
     if (row.app_id === 'whatsapp' && value.history_coverage === 'partial') {
-      const note = 'MCPicnic indexes new eligible texts after the first chat list, search or thread read. Earlier WhatsApp history is never imported. An empty result describes only the index. Message yourself is always listed, even when it has no indexed texts.';
+      const note =
+        'MCPicnic indexes new eligible texts after the first chat list, search or thread read. Earlier WhatsApp history is never imported. An empty result describes only the index. Message yourself is always listed, even when it has no indexed texts.';
       return success({ ...value, history_note: note });
     }
     return success(value);

@@ -99,6 +99,49 @@
       "type": "object", "additionalProperties": false, "required": ["status", "message_id"],
       "properties": { "status": { "const": "accepted" }, "message_id": { "$ref": "#/$defs/Id" } }
     },
+    "DirectoryInput": {
+      "type": "object", "additionalProperties": false, "required": ["connection_id"],
+      "properties": {
+        "connection_id": { "$ref": "#/$defs/Id" },
+        "limit": { "$ref": "#/$defs/Limit" },
+        "cursor": { "$ref": "#/$defs/Id" }
+      }
+    },
+    "DirectoryPage": {
+      "type": "object", "additionalProperties": false, "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false, "required": ["id", "label"],
+            "properties": { "id": { "$ref": "#/$defs/Id" }, "label": { "type": "string", "minLength": 1 } }
+          }
+        },
+        "next_cursor": { "$ref": "#/$defs/Id" }
+      }
+    },
+    "whatsapp_list_groups_input": { "$ref": "#/$defs/DirectoryInput" },
+    "whatsapp_list_groups_output": { "$ref": "#/$defs/DirectoryPage" },
+    "whatsapp_list_communities_input": { "$ref": "#/$defs/DirectoryInput" },
+    "whatsapp_list_communities_output": { "$ref": "#/$defs/DirectoryPage" },
+    "whatsapp_list_contacts_input": { "$ref": "#/$defs/DirectoryInput" },
+    "whatsapp_list_contacts_output": { "$ref": "#/$defs/DirectoryPage" },
+    "get_message_receipt_input": {
+      "type": "object", "additionalProperties": false, "required": ["connection_id", "conversation_id", "message_id"],
+      "properties": {
+        "connection_id": { "$ref": "#/$defs/Id" },
+        "conversation_id": { "$ref": "#/$defs/Id" },
+        "message_id": { "$ref": "#/$defs/Id" }
+      }
+    },
+    "get_message_receipt_output": {
+      "type": "object", "additionalProperties": false, "required": ["state", "audience", "coverage"],
+      "properties": {
+        "state": { "enum": ["unknown", "accepted", "delivered", "read", "played"] },
+        "audience": { "enum": ["unknown", "direct", "group"] },
+        "coverage": { "const": "partial" },
+        "observed_at": { "type": "string", "format": "date-time" }
+      }
+    },
     "ErrorResult": {
       "type": "object", "additionalProperties": false, "required": ["code", "message"],
       "properties": {
