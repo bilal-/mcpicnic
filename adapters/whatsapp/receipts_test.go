@@ -30,7 +30,7 @@ func TestScopedRecipientEvidence(t *testing.T) {
 	}
 	lookup := func(chat types.JID, rawID string) receiptEvidence {
 		t.Helper()
-		r, err := a.messageReceipt(ctx, a.threadID(chat.String()), a.messageID(chat.String(), rawID))
+		r, err := a.messageReceipt(ctx, "grant", a.threadID(chat.String()), a.messageID(chat.String(), rawID))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,6 +72,14 @@ func TestScopedRecipientEvidence(t *testing.T) {
 	if got := lookup(group, "outgoing"); got.State != "read" || got.ObservedAt != at.Add(time.Second).Format(time.RFC3339Nano) {
 		t.Fatal(got)
 	}
+	second, err := a.messageReceipt(ctx, "different grant", a.threadID(group.String()), a.messageID(group.String(), "outgoing"))
+	if err != nil || second.State != "unknown" || second.RecipientScope != "at_least_one" {
+		t.Fatal(second, err)
+	}
+	now = at.Add(receiptWindow + time.Second)
+	if fresh := lookup(group, "outgoing"); fresh.State != "unknown" || fresh.WatchingSince != now.Format(time.RFC3339Nano) {
+		t.Fatal(fresh)
+	}
 	now = at.Add(historyAge + time.Hour)
 	if err := a.prune(ctx); err != nil {
 		t.Fatal(err)
@@ -90,11 +98,11 @@ func TestSendAcceptanceIsBoundToChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := result.(sent).ID
-	receipt, err := a.messageReceipt(ctx, a.threadID(self), id)
+	receipt, err := a.messageReceipt(ctx, "grant", a.threadID(self), id)
 	if err != nil || receipt.State != "accepted" || receipt.ObservedAt != "" {
 		t.Fatal(receipt, err)
 	}
-	other, err := a.messageReceipt(ctx, a.threadID("222@s.whatsapp.net"), id)
+	other, err := a.messageReceipt(ctx, "grant", a.threadID("222@s.whatsapp.net"), id)
 	if err != nil || other.State != "unknown" || other.Audience != "unknown" {
 		t.Fatal(other, err)
 	}
@@ -125,7 +133,7 @@ func TestReceiptMigrationKeepsPreviousArchive(t *testing.T) {
 	if err := a.db.QueryRow("SELECT body FROM messages WHERE id='id'").Scan(&body); err != nil || body != "text" {
 		t.Fatal(err)
 	}
-	out, err := a.messageReceipt(ctx, "chat", "id")
+	out, err := a.messageReceipt(ctx, "grant", "chat", "id")
 	if err != nil || out.Audience != "unknown" {
 		t.Fatal(out, err)
 	}

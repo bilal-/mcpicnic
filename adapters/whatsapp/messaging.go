@@ -35,6 +35,9 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 	if in.directoryExpired && op != "send_message" {
 		return nil, missing
 	}
+	if isObservedOperation(op) {
+		return d.executeObserved(ctx, grant, op, in)
+	}
 	if in.directoryJID != "" && (op == "read_thread" || op == "get_message_receipt") {
 		jid, err := types.ParseJID(in.directoryJID)
 		if err != nil {
@@ -51,11 +54,11 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 		}
 	}
 	if op == "get_message_receipt" {
-		result, err := d.archive.messageReceipt(ctx, in.Conversation, in.MessageID)
+		result, err := d.archive.messageReceipt(ctx, grant, in.Conversation, in.MessageID)
 		if err != nil || in.directoryAltID == "" || result.Audience != "unknown" {
 			return result, err
 		}
-		return d.archive.messageReceipt(ctx, in.directoryAltID, in.MessageID)
+		return d.archive.messageReceipt(ctx, grant, in.directoryAltID, in.MessageID)
 	}
 	if op != "send_message" {
 		return d.archive.read(ctx, self, grant, op, in)

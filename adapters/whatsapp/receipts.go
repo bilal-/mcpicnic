@@ -10,11 +10,15 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 )
 
+const receiptWindow = 5 * time.Minute
+
 type receiptEvidence struct {
-	State      string `json:"state"`
-	ObservedAt string `json:"observed_at,omitempty"`
-	Audience   string `json:"audience"`
-	Coverage   string `json:"coverage"`
+	WatchingSince  string `json:"watching_since,omitempty"`
+	RecipientScope string `json:"recipient_scope,omitempty"`
+	State          string `json:"state"`
+	ObservedAt     string `json:"observed_at,omitempty"`
+	Audience       string `json:"audience"`
+	Coverage       string `json:"coverage"`
 }
 
 // Mark the direction of newly indexed messages using provider metadata. A contact's
@@ -45,6 +49,23 @@ func (a *archive) initReceipts(ctx context.Context) error {
 			return err
 		}
 	}
+	// v1 watches predate grant ownership. Leave them to expire without replaying
+	// their evidence into a new authorization.
+	_, err = tx.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS receipt_windows(
+			grant_key TEXT NOT NULL, message TEXT NOT NULL, thread TEXT NOT NULL,
+			level INTEGER NOT NULL, observed INTEGER, started INTEGER NOT NULL, expires INTEGER NOT NULL,
+			PRIMARY KEY(grant_key,message,thread)
+		);
+		CREATE INDEX IF NOT EXISTS receipt_window_event ON receipt_windows(message,thread,expires);
+		CREATE INDEX IF NOT EXISTS receipt_window_expiry ON receipt_windows(expires);
+		CREATE TRIGGER IF NOT EXISTS clear_text_receipt AFTER DELETE ON messages
+			BEGIN DELETE FROM receipt_windows WHERE message=OLD.id AND thread=OLD.thread; END;
+		CREATE TRIGGER IF NOT EXISTS clear_send_receipt AFTER DELETE ON sends
+			BEGIN DELETE FROM receipt_windows WHERE message=OLD.result AND thread=OLD.receipt_thread; END;`)
+	if err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -65,43 +86,26 @@ func receiptAudience(jid string) string {
 
 // A lookup subscribes only the specified, known outgoing message. No participant
 // identity, raw provider ID or message text is retained in the watch.
-func (a *archive) messageReceipt(ctx context.Context, thread, id string) (receiptEvidence, error) {
-	out := receiptEvidence{State: "unknown", Audience: "unknown", Coverage: "partial"}
+func (a *archive) messageReceipt(ctx context.Context, grant, thread, id string) (receiptEvidence, error) {
+	out := receiptEvidence{State: "unknown", Audience: "unknown", RecipientScope: "unknown", Coverage: "partial"}
 	now := a.now()
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback()
-	// Use the same account, conversation and opaque message ID for every lookup.
-	var level int
-	var observed sql.NullInt64
-	err = tx.QueryRowContext(ctx, "SELECT audience,level,observed FROM receipt_watches WHERE message=? AND thread=? AND expires>?", id, thread, now.UnixMilli()).Scan(&out.Audience, &level, &observed)
-	if err == nil {
-		switch level {
-		case 1:
-			out.State = "accepted"
-		case 2:
-			out.State = "delivered"
-		case 3:
-			out.State = "read"
-		}
-		if observed.Valid {
-			out.ObservedAt = time.UnixMilli(observed.Int64).UTC().Format(time.RFC3339Nano)
-		}
-		return out, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return out, err
-	}
-	// Successful sends remain verifiable for the normal retry retention window.
-	err = tx.QueryRowContext(ctx, "SELECT receipt_audience FROM sends WHERE result=? AND receipt_thread=? AND created>=? LIMIT 1", id, thread, now.Add(-dedupAge).Unix()).Scan(&out.Audience)
+	level := 0
+	var sourceTime int64
+	// Recheck provenance even for a previously observed receipt. A message from
+	// another chat, an incoming message, and an unknown message reveal no evidence.
+	err = tx.QueryRowContext(ctx, "SELECT receipt_audience,created FROM sends WHERE result=? AND receipt_thread=? AND created>=? LIMIT 1", id, thread, now.Add(-dedupAge).Unix()).Scan(&out.Audience, &sourceTime)
+	var sourceExpiry time.Time
 	if err == nil {
 		level = 1
-		out.State = "accepted"
+		sourceExpiry = time.Unix(sourceTime, 0).Add(dedupAge)
 	} else if errors.Is(err, sql.ErrNoRows) {
 		var jid string
-		err = tx.QueryRowContext(ctx, "SELECT jid FROM messages WHERE id=? AND thread=? AND outgoing=1 AND ts>=?", id, thread, now.Add(-historyAge).UnixMilli()).Scan(&jid)
+		err = tx.QueryRowContext(ctx, "SELECT jid,ts FROM messages WHERE id=? AND thread=? AND outgoing=1 AND ts>=?", id, thread, now.Add(-historyAge).UnixMilli()).Scan(&jid, &sourceTime)
 		if errors.Is(err, sql.ErrNoRows) {
 			return out, nil
 		}
@@ -109,20 +113,48 @@ func (a *archive) messageReceipt(ctx context.Context, thread, id string) (receip
 			return out, err
 		}
 		out.Audience = receiptAudience(jid)
+		sourceExpiry = time.UnixMilli(sourceTime).Add(historyAge)
 	} else {
 		return out, err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM receipt_watches WHERE expires<=?", now.UnixMilli()); err != nil {
+	switch out.Audience {
+	case "group":
+		out.RecipientScope = "at_least_one"
+	case "direct":
+		out.RecipientScope = "individual"
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM receipt_windows WHERE expires<=?", now.UnixMilli()); err != nil {
 		return out, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO receipt_watches(message,thread,audience,level,expires)
-		VALUES(?,?,?,?,?)`, id, thread, out.Audience, level, now.Add(historyAge).UnixMilli())
+	expires := now.Add(receiptWindow)
+	if sourceExpiry.Before(expires) {
+		expires = sourceExpiry
+	}
+	key := a.mac("receipt-grant", grant)
+	var started int64
+	var observed sql.NullInt64
+	err = tx.QueryRowContext(ctx, `INSERT INTO receipt_windows(grant_key,message,thread,level,started,expires)
+		VALUES(?,?,?,?,?,?) ON CONFLICT(grant_key,message,thread) DO UPDATE SET expires=excluded.expires
+		RETURNING level,observed,started`, key, id, thread, level, now.UnixMilli(), expires.UnixMilli()).Scan(&level, &observed, &started)
 	if err != nil {
 		return out, err
 	}
-	_, err = tx.ExecContext(ctx, "DELETE FROM receipt_watches WHERE message IN (SELECT message FROM receipt_watches ORDER BY expires DESC,rowid DESC LIMIT -1 OFFSET ?)", historyCount)
+	_, err = tx.ExecContext(ctx, `DELETE FROM receipt_windows WHERE rowid IN (
+		SELECT rowid FROM receipt_windows ORDER BY expires DESC,rowid DESC LIMIT -1 OFFSET ?)`, historyCount)
 	if err != nil {
 		return out, err
+	}
+	out.WatchingSince = time.UnixMilli(started).UTC().Format(time.RFC3339Nano)
+	if observed.Valid {
+		out.ObservedAt = time.UnixMilli(observed.Int64).UTC().Format(time.RFC3339Nano)
+	}
+	switch level {
+	case 1:
+		out.State = "accepted"
+	case 2:
+		out.State = "delivered"
+	case 3:
+		out.State = "read"
 	}
 	return out, tx.Commit()
 }
@@ -169,7 +201,7 @@ func (d *whatsappDevice) observeReceipt(ctx context.Context, receipt *events.Rec
 				continue
 			}
 			// UPDATE only. A receipt for an untracked message never creates a row.
-			_, err := d.archive.db.ExecContext(ctx, `UPDATE receipt_watches SET level=?,observed=?
+			_, err := d.archive.db.ExecContext(ctx, `UPDATE receipt_windows SET level=?,observed=?
 				WHERE message=? AND thread=? AND expires>? AND level<?`,
 				level, receipt.Timestamp.UnixMilli(), d.archive.messageID(jid, rawID), d.archive.threadID(jid), now.UnixMilli(), level)
 			if err != nil {

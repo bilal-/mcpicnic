@@ -62,4 +62,15 @@ The group directory uses whatsmeow’s read-only participating-groups transport,
 
 Group and contact IDs are encrypted for the connection and grant. They expire after an hour. The gateway must check the matching live directory permission alongside the ordinary read, send or receipt permission and forward that directory capability in `X-MCPicnic-Directory-Capability`. Community IDs can only identify a community. A read of a newly discovered group or contact can return an empty partial page. No archived WhatsApp history is downloaded. Re-list after a directory handle expires. Preserve the original send key to check a previous attempt without dispatching it again.
 
-The first permitted receipt check for an identifiable outgoing message starts a watch for future evidence. The response includes `state`, `audience`, `coverage`, and where available `observed_at`. Missing receipt evidence is reported as unknown. A group result reflects a receipt from at least one recipient. It never promises all members received or read the message. The watch does not store a participant list or message content.
+The first permitted receipt check for an identifiable outgoing message starts a five-minute observation window for this grant and message. A later check renews the window while the source is retained. Each account keeps at most 1,000 such windows. The response includes `state`, `audience` and `coverage`, and can include the observation time, window and recipient scope. Missing receipt evidence is reported as unknown. A group result reflects a receipt from at least one recipient. It never promises all members received or read the message. The watch does not store a participant list or message content.
+
+
+### Recent activity and known chat settings
+
+| Operation | Required capability | What it returns |
+| --- | --- | --- |
+| `whatsapp_list_status_activity` | `whatsapp.status_activity_read` | Metadata for ordinary text Status events observed during this grant’s short watch. |
+| `whatsapp_list_observed_pins` | `whatsapp.pins_read` | Metadata for new supported pin events observed during a watch of one known conversation. |
+| `whatsapp_get_chat_settings` | `whatsapp.chat_settings_read` | The linked device’s known pinned-chat and archived-chat flags for one conversation. If the device has no record, both fields are null and coverage is unknown. |
+
+The Status operation takes an empty object. Pins and settings require `conversation_id`. A directory handle also requires the live directory permission that issued it. An activity lookup starts or renews a five-minute watch. The service holds at most 64 watches per account and 16 items per watch in memory. Restarting clears the watches. Each observed item contains an opaque event identifier, an observation time and an expiry. No Status text, sender, media, pin contents or participant identifiers are returned. These operations do not enumerate the phone’s existing 24-hour feed, fetch old pinned messages, or start the text index.

@@ -32,6 +32,7 @@ type device interface {
 }
 
 type whatsappDevice struct {
+	observed        observedFeatures
 	directory       directorySource
 	store           *sqlstore.Container
 	client          *whatsmeow.Client
@@ -69,6 +70,7 @@ func openDevice(ctx context.Context, dir string) (device, error) {
 	go func() { defer close(d.maintenanceDone); history.maintain(maintenanceCtx) }()
 	d.paired.Store(session.ID != nil)
 	client.AddEventHandler(func(event any) {
+		d.observeFeatureEvent(event)
 		switch e := event.(type) {
 		case *events.LoggedOut:
 			d.paired.Store(false)
@@ -143,6 +145,7 @@ func (d *whatsappDevice) Logout(ctx context.Context) error {
 	return d.client.Logout(ctx)
 }
 func (d *whatsappDevice) Close() {
+	d.resetObserved()
 	d.client.Disconnect()
 	d.stopMaintenance()
 	<-d.maintenanceDone

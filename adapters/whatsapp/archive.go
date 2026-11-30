@@ -77,6 +77,9 @@ func (a *archive) init(ctx context.Context) error {
 }
 func (a *archive) prune(ctx context.Context) error {
 	now := a.now()
+	if _, err := a.db.ExecContext(ctx, "DELETE FROM receipt_windows WHERE expires<=?", now.UnixMilli()); err != nil {
+		return err
+	}
 	if _, err := a.db.ExecContext(ctx, "DELETE FROM receipt_watches WHERE expires<=?", now.UnixMilli()); err != nil {
 		return err
 	}

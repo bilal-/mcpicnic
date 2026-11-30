@@ -73,6 +73,9 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 	fields := map[string]any{}
 	switch op {
 	case "list_threads", "whatsapp_list_groups", "whatsapp_list_communities", "whatsapp_list_contacts":
+	case "whatsapp_list_status_activity":
+	case "whatsapp_list_observed_pins", "whatsapp_get_chat_settings":
+		fields["conversation_id"] = &in.Conversation
 	case "get_message_receipt":
 		fields["conversation_id"] = &in.Conversation
 		fields["message_id"] = &in.MessageID
@@ -87,7 +90,7 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 	default:
 		return in, missing
 	}
-	paged := op != "send_message" && op != "get_message_receipt"
+	paged := op != "send_message" && op != "get_message_receipt" && !isObservedOperation(op)
 	if paged {
 		in.Limit = 25
 		fields["limit"] = &in.Limit
@@ -127,7 +130,7 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 	if op == "search_messages" && (strings.TrimSpace(in.Query) == "" || utf8.RuneCountInString(in.Query) > 1000) {
 		return in, invalid
 	}
-	if (op == "send_message" || op == "read_thread" || op == "get_message_receipt") && (in.Conversation == "" || len(in.Conversation) > 512) {
+	if (op == "send_message" || op == "read_thread" || op == "get_message_receipt" || op == "whatsapp_list_observed_pins" || op == "whatsapp_get_chat_settings") && (in.Conversation == "" || len(in.Conversation) > 512) {
 		return in, invalid
 	}
 	if op == "send_message" && (strings.TrimSpace(in.Text) == "" || utf8.RuneCountInString(in.Text) > 4096 || strings.TrimSpace(in.Key) == "" || utf8.RuneCountInString(in.Key) > 128) {
