@@ -26,7 +26,7 @@ const descriptions = {
   ],
   list_threads: [
     'List WhatsApp conversations',
-    'List recent WhatsApp conversations and, when authorized, chats supplied by the linked phone. Follow next_cursor for more. Use cursor "phone:" for earlier chats. For group, community or contact directories use the dedicated tools. Confirm ambiguous recipients before sending.'
+    'List recent WhatsApp conversations and, when authorized, chats supplied by the linked phone. Follow next_cursor for more. Use cursor "phone:" for earlier chats. Use cursor "groups:" for the authorized joined-group directory even when phone history is unavailable. Confirm ambiguous recipients before sending.'
   ],
   search_messages: [
     'Search WhatsApp messages',

@@ -514,7 +514,7 @@
       "id": "old_history",
       "label": "Earlier chat history",
       "support": "partial",
-      "detail": "Requests a bounded snapshot of recent chats from the phone. A known historical message can anchor a request for an older page. Phone fulfillment and completeness vary.",
+      "detail": "Requests recent chats from the phone. A known message from the recent index or a phone snapshot can anchor a separate request for earlier messages in one chat. WhatsApp may return partial history.",
       "operations": [
         "whatsapp_list_history_chats",
         "whatsapp_search_history",

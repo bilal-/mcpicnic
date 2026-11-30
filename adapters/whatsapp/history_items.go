@@ -64,6 +64,13 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 	state = &historyRichRequest{"pending", now.Add(historyResponseWindow)}
 	s.rich[requestKey] = state
 	h.mu.Unlock()
+	onFailure := func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.sessions[grant] == s && s.rich[requestKey] == state && state.state == "pending" {
+			state.state = "failed"
+		}
+	}
 	err = d.requestHistorySnapshot(ctx, grant, "history-rich:"+requestKey, request, typ, func(snapshot *waHistorySync.HistorySync) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -75,14 +82,14 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 		if !s.expired {
 			state.state = "received"
 		}
-	})
+	}, onFailure)
+	if err != nil {
+		onFailure()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.sessions[grant] != s {
 		return nil, unavailable
-	}
-	if err != nil && state.state == "pending" {
-		state.state = "failed"
 	}
 	return historyState{"partial", state.state}, nil
 }

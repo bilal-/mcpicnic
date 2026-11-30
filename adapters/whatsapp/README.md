@@ -81,3 +81,5 @@ For a pin lookup, the gateway may also send `X-MCPicnic-Message-Read: 1` after c
 ## Extended operations
 
 The hub registers phone-history, rich message, account administration, Status and call tools from the [WhatsApp manifest](../../contracts/examples/whatsapp.json). New actions travel through the same owner-scoped operations endpoint. Explicit history requests can download a bounded, authenticated provider response for this grant. The recent-text index remains separate. For supported actions, phone-dependent behavior, lifetimes and media limits see [WhatsApp coverage](../../contracts/whatsapp.md) and [privacy](../../PRIVACY.md).
+
+For targeted phone history, the hub forwards `X-MCPicnic-Message-Read: 1` only with recent-message access on the same account. This lets the adapter use an eligible, unexpired native message reference as the starting point for a chat-specific request. A late reply must match a live request ID and its original grant session. A timeout does not identify which device or transport caused the delay.

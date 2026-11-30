@@ -21,6 +21,9 @@ import (
 // Set it once before any clients start. Reconnects use a separate login payload.
 func init() {
 	store.DeviceProps.Os = new("MCPicnic")
+	// Before consent we can hold a short-lived encrypted download reference,
+	// while an inline message body must be discarded.
+	store.DeviceProps.HistorySyncConfig.InlineInitialPayloadInE2EeMsg = new(false)
 }
 
 type device interface {

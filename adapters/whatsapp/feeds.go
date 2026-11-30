@@ -388,13 +388,16 @@ func (d *whatsappDevice) readFeed(ctx context.Context, k feedScope, fetchSnapsho
 		options := packet.GetProtocolMessage().GetPeerDataOperationRequestMessage().GetRecentConversationsOnDemandRequest()
 		options.ConversationCount = proto.Uint32(1)
 		options.MessagesPerConversation = proto.Uint32(1)
-		err := d.requestHistorySnapshot(ctx, k.grant, k.op, packet, waE2E.HistorySyncType_RECENT_CONVERSATIONS_ON_DEMAND, func(h *waHistorySync.HistorySync) { d.ingestFeedSnapshot(k, s, h) })
-		if err != nil {
+		onFailure := func() {
 			f.mu.Lock()
-			if f.sessions[k] == s && s.state == "requested" {
+			defer f.mu.Unlock()
+			if f.sessions[k] == s && s.attempt.Equal(now) && s.state == "requested" {
 				s.state = "failed"
 			}
-			f.mu.Unlock()
+		}
+		err := d.requestHistorySnapshot(ctx, k.grant, k.op, packet, waE2E.HistorySyncType_RECENT_CONVERSATIONS_ON_DEMAND, func(h *waHistorySync.HistorySync) { d.ingestFeedSnapshot(k, s, h) }, onFailure)
+		if err != nil {
+			onFailure()
 		}
 	}
 	f.mu.Lock()

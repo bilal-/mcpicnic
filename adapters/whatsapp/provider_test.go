@@ -42,6 +42,9 @@ func TestDeviceRegistersWithFixedName(t *testing.T) {
 	if props.GetOs() != "MCPicnic" {
 		t.Fatalf("unexpected device name %q", props.GetOs())
 	}
+	if props.GetHistorySyncConfig().InlineInitialPayloadInE2EeMsg == nil || props.GetHistorySyncConfig().GetInlineInitialPayloadInE2EeMsg() {
+		t.Fatal("pairing should request a download reference for initial history")
+	}
 	jid := types.NewJID("12345", types.DefaultUserServer)
 	c.Store.ID = &jid
 	if c.Store.GetClientPayload().GetDevicePairingData() != nil {

@@ -37,8 +37,10 @@ type historyPeer interface {
 
 type historyFlight struct {
 	grant, purpose string
+	anchor         string
 	typ            waE2E.HistorySyncType
 	accept         func(*waHistorySync.HistorySync)
+	failed         func()
 	timer          *time.Timer
 	seen           map[string]bool
 	ctx            context.Context
@@ -78,10 +80,10 @@ func recentHistoryRequest() *waE2E.Message {
 // Manual history downloads remain disabled except for a specifically requested
 // snapshot. The outbound peer stanza ID binds replies to the exact grant and
 // purpose, even if the phone returns an old response after another grant starts.
-func (d *whatsappDevice) requestHistorySnapshot(ctx context.Context, grant, purpose string, msg *waE2E.Message, typ waE2E.HistorySyncType, accept func(*waHistorySync.HistorySync)) error {
+func (d *whatsappDevice) requestHistorySnapshot(ctx context.Context, grant, purpose string, msg *waE2E.Message, typ waE2E.HistorySyncType, accept func(*waHistorySync.HistorySync), failed func()) error {
 	peer := d.historyPeer()
 	identity := d.self.Load()
-	if peer == nil || identity == nil || identity.jid.IsEmpty() || grant == "" || purpose == "" || accept == nil {
+	if peer == nil || identity == nil || identity.jid.IsEmpty() || grant == "" || purpose == "" || accept == nil || failed == nil {
 		return unavailable
 	}
 	id := peer.GenerateMessageID()
@@ -90,21 +92,39 @@ func (d *whatsappDevice) requestHistorySnapshot(ctx context.Context, grant, purp
 	if h.flights == nil {
 		h.flights = make(map[string]*historyFlight)
 	}
-	if len(h.flights) >= 16 || h.flights[id] != nil || id == "" {
+	if h.flights[id] != nil || id == "" {
 		h.mu.Unlock()
 		return unavailable
 	}
+	// The caller can report a timeout before the phone has finished preparing a
+	// snapshot. Keep the exact IDs of bounded text-history retries eligible until
+	// this grant's cache expires. A new chat anchor supersedes the previous page.
+	keepReplies := purpose == "history-recent" || strings.HasPrefix(purpose, "history-older:")
+	wait := historyResponseWindow
+	anchor := msg.GetProtocolMessage().GetPeerDataOperationRequestMessage().GetHistorySyncOnDemandRequest().GetOldestMsgID()
+	if keepReplies {
+		session := h.sessions[grant]
+		if session == nil || !d.archive.now().Before(session.expires) {
+			h.mu.Unlock()
+			return unavailable
+		}
+		wait = session.expires.Sub(d.archive.now())
+	}
 	for previousID, f := range h.flights {
-		if f.grant == grant && f.purpose == purpose {
+		if f.grant == grant && f.purpose == purpose && (!keepReplies || f.anchor != anchor) {
 			f.timer.Stop()
 			f.cancel()
 			delete(h.flights, previousID)
 		}
 	}
+	if len(h.flights) >= 16 {
+		h.mu.Unlock()
+		return unavailable
+	}
 	lifetime, cancel := context.WithCancel(context.Background())
-	f := &historyFlight{grant: grant, purpose: purpose, typ: typ, accept: accept, ctx: lifetime, cancel: cancel, seen: make(map[string]bool)}
+	f := &historyFlight{grant: grant, purpose: purpose, anchor: anchor, typ: typ, accept: accept, failed: failed, ctx: lifetime, cancel: cancel, seen: make(map[string]bool)}
 	h.flights[id] = f
-	f.timer = time.AfterFunc(historyResponseWindow, func() { d.finishHistoryFlight(id, f) })
+	f.timer = time.AfterFunc(wait, func() { d.finishHistoryFlight(id, f) })
 	h.mu.Unlock()
 	// SendPeerMessage uses the same destination and Peer flag. Supplying our
 	// stanza ID explicitly lets us register the callback before the phone replies.
@@ -202,11 +222,9 @@ func (d *whatsappDevice) receiveHistoryNotification(ctx context.Context, e *even
 	if e.Info.Sender.Device != 0 || from.IsEmpty() || (from != identity.jid && from != identity.lid) {
 		return
 	}
-	if n.GetFileLength() > maxCompressedHistory || len(n.GetInitialHistBootstrapInlinePayload()) > maxCompressedHistory ||
-		proto.Size(n)-len(n.GetInitialHistBootstrapInlinePayload()) > 32768 {
-		return
-	}
-	if d.rememberPairOffer(e.Info.ID, n) {
+	oversize := n.GetFileLength() > maxCompressedHistory || len(n.GetInitialHistBootstrapInlinePayload()) > maxCompressedHistory ||
+		proto.Size(n)-len(n.GetInitialHistBootstrapInlinePayload()) > 32768
+	if !oversize && d.rememberPairOffer(e.Info.ID, n) {
 		return
 	}
 	h := &d.historical
@@ -228,6 +246,10 @@ func (d *whatsappDevice) receiveHistoryNotification(ctx context.Context, e *even
 	flight.seen[e.Info.ID] = true
 	h.mu.Unlock()
 	msgID := e.Info.ID
+	if oversize {
+		d.failHistoryChunk(flight, msgID)
+		return
+	}
 	if len(n.GetInitialHistBootstrapInlinePayload()) > 0 {
 		d.readHistoryNotification(ctx, flight, msgID, n)
 		return
@@ -242,15 +264,25 @@ func (d *whatsappDevice) receiveHistoryNotification(ctx context.Context, e *even
 			d.readHistoryNotification(ctx, flight, msgID, notification)
 		}()
 	default:
-		h.mu.Lock()
-		delete(flight.seen, msgID)
-		h.mu.Unlock()
+		d.failHistoryChunk(flight, msgID)
 	}
 }
+
+// A correlated reply that could not be processed is different from silence.
+// Release the event ID for redelivery; a later valid chunk can still succeed.
+func (d *whatsappDevice) failHistoryChunk(flight *historyFlight, msgID string) {
+	d.historical.mu.Lock()
+	delete(flight.seen, msgID)
+	d.historical.mu.Unlock()
+	if flight.ctx.Err() == nil {
+		flight.failed()
+	}
+}
+
 func (d *whatsappDevice) readHistoryNotification(ctx context.Context, flight *historyFlight, msgID string, n *waE2E.HistorySyncNotification) {
-	h := &d.historical
 	peer := d.historyPeer()
 	if peer == nil {
+		d.failHistoryChunk(flight, msgID)
 		return
 	}
 	downloadCtx, cancel := context.WithTimeout(flight.ctx, 20*time.Second)
@@ -260,20 +292,16 @@ func (d *whatsappDevice) readHistoryNotification(ctx context.Context, flight *hi
 	case historyDownloadSlots <- struct{}{}:
 		defer func() { <-historyDownloadSlots }()
 	case <-downloadCtx.Done():
+		d.failHistoryChunk(flight, msgID)
 		return
 	}
 	blob, err := decodeHistoryChunk(downloadCtx, peer, n)
-	if err != nil || downloadCtx.Err() != nil {
-		h.mu.Lock()
-		delete(flight.seen, msgID)
-		h.mu.Unlock()
-		return
-	}
-	if blob.SyncType == nil || int32(blob.GetSyncType()) != int32(n.GetSyncType()) {
+	if err != nil || downloadCtx.Err() != nil || blob.SyncType == nil || int32(blob.GetSyncType()) != int32(n.GetSyncType()) {
+		d.failHistoryChunk(flight, msgID)
 		return
 	}
 	flight.accept(blob)
-	if strings.HasPrefix(flight.purpose, "history-") && downloadCtx.Err() == nil {
+	if (flight.purpose == "history-recent" || flight.purpose == "history-details") && downloadCtx.Err() == nil {
 		d.acceptActiveFeedSections(flight.grant, blob)
 	}
 	_ = peer.SendProtocolMessageReceipt(downloadCtx, msgID, types.ReceiptTypeHistorySync)

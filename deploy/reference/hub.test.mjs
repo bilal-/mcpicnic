@@ -865,3 +865,45 @@ test('narrowing an account grant during a recent read blocks the follow-up phone
   assert.equal(JSON.parse(result.content[0].text).code, 'access_denied');
   assert.deepEqual(s.calls.map(c => c.name), ['list_threads']);
 });
+
+test('a timed-out phone lookup offers the joined-group directory only when that account allows it', async t => {
+  const s = await setup(t, (name, args) => {
+    if (name === 'whatsapp_list_history_chats')
+      return Response.json({threads:[],history_coverage:'partial',sync_state:'timed_out'});
+    if (name === 'whatsapp_list_groups')
+      return Response.json({items:[{id:'wdg.synthetic',label:'Cycling'}],...(!args.cursor && {next_cursor:'signed.page'})});
+  });
+  const client = await s.register();
+  const grant = await s.grant(client, alice, [
+    s.pick('a1','messaging.read','whatsapp.history_read','whatsapp.groups_read'),
+    s.pick('a2','messaging.read','whatsapp.history_read')
+  ]);
+  const list = async (connection_id,cursor) => (await (await s.rpc(grant.access_token, 'tools/call', {
+    name:'list_threads', arguments:{connection_id,cursor}
+  })).json()).result;
+  assert.match((await list('a1','phone:')).structuredContent.history_note, /groups:/);
+  assert.doesNotMatch((await list('a2','phone:')).structuredContent.history_note, /groups:/);
+  const result = (await list('a1','groups:')).structuredContent;
+  assert.deepEqual(result.threads,[{conversation_id:'wdg.synthetic',label:'Cycling'}]);
+  assert.match(result.history_note,/Membership/);
+  await list('a1',result.next_cursor);
+  assert.equal(s.calls.at(-1).args.cursor,'signed.page');
+  const count = s.calls.length;
+  assert.equal((await list('a2','groups:')).isError,true);
+  assert.equal(s.calls.length,count);
+});
+
+test('a phone-history call can use an indexed message as an anchor only with recent-message access on that account', async t => {
+  const s = await setup(t, name => name === 'whatsapp_read_history'
+    ? Response.json({messages:[],history_coverage:'partial',sync_state:'pending'}) : undefined);
+  const grant = await s.grant(await s.register(), alice, [
+    s.pick('a1','messaging.read','whatsapp.history_read'), s.pick('a2','whatsapp.history_read')
+  ]);
+  for (const [connection_id, header] of [['a1','1'], ['a2',null]]) {
+    const response = await s.rpc(grant.access_token, 'tools/call', {
+      name:'whatsapp_read_history', arguments:{connection_id,conversation_id:'sample'}
+    });
+    assert.equal((await response.json()).result.structuredContent.sync_state,'pending');
+    assert.equal(s.calls.at(-1).messageRead,header);
+  }
+});

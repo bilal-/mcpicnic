@@ -9,14 +9,29 @@ export const phoneReads = new Map([
 ]);
 
 const coverageNotes = {
-  pending: 'The phone history request is pending. Retry this same tool later with cursor "phone:". An empty page does not establish that the chat or message is absent.',
-  timed_out: 'The phone history request timed out. Historical coverage is unknown. Retry this same tool later with cursor "phone:".',
-  failed: 'The phone history request failed. Historical coverage is unknown. Retry this same tool later with cursor "phone:".',
-  received: 'Includes the available phone snapshot. WhatsApp can return only part of the account history.'
+  pending: 'MCPicnic is waiting for usable history. The cause is unknown. An empty pending page does not establish that a chat or message is absent.',
+  timed_out: 'The request window expired without usable history. Historical coverage is unknown. A timeout cannot tell whether the phone was offline or a reply could not be matched. Avoid repeating the same account-wide request.',
+  failed: 'MCPicnic could not complete the history request or process its reply. Historical coverage is unknown.',
+  received: 'Includes available phone history. WhatsApp can return only part of the account history.'
 };
 
+export async function listJoinedGroupThreads(args, callDirectory) {
+  const { cursor, ...directoryArgs } = args;
+  const next = cursor.slice('groups:'.length);
+  if (next) directoryArgs.cursor = next;
+  const result = await callDirectory(directoryArgs);
+  if (result.isError) return result;
+  const page = result.structuredContent;
+  return success({
+    threads: page.items.map(item => ({ conversation_id: item.id, label: item.label })),
+    history_coverage: 'partial',
+    history_note: 'These names come from the joined-group directory. Membership alone does not establish which messages are available.',
+    ...(page.next_cursor && { next_cursor: 'groups:' + page.next_cursor })
+  });
+}
+
 // Preserve the shape and arguments of the original MCP tools for clients with cached tool lists.
-export async function readWithHistory(name, args, callRecent, callPhone) {
+export async function readWithHistory(name, args, callRecent, callPhone, groupsAllowed) {
   const phonePage = args.cursor?.startsWith(phonePrefix);
   const key = name === 'list_threads' ? 'threads' : 'messages';
   const limit = args.limit ?? 25;
@@ -52,10 +67,16 @@ export async function readWithHistory(name, args, callRecent, callPhone) {
   const page = history.structuredContent;
   const id = name === 'list_threads' ? 'conversation_id' : 'message_id';
   const seen = new Set(rows.map(item => item[id]));
+  const guidance = [];
+  if (page.sync_state !== 'received' && name === 'list_threads') {
+    guidance.push('If recent messages have arrived in a known chat, use read_thread on that conversation with cursor "phone:" to request earlier messages for that chat.');
+    if (groupsAllowed) guidance.push('To see joined group names now, use list_threads with cursor "groups:". Report them as group memberships.');
+  }
+  if (phonePage) guidance.push('Phone history can overlap earlier indexed pages. Use item IDs when counting results.');
   return success({
     [key]: [...rows, ...page[key].filter(item => !seen.has(item[id]))],
     history_coverage: 'partial',
-    history_note: coverageNotes[page.sync_state] + (phonePage ? ' Phone history can overlap earlier indexed pages. Use item IDs when counting results.' : ''),
+    history_note: [coverageNotes[page.sync_state], ...guidance].join(' '),
     ...(page.next_cursor && { next_cursor: phonePrefix + page.next_cursor })
   });
 }

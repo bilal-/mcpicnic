@@ -2,7 +2,7 @@ import { apps, assistants, discoveryTool, supportedOperations } from './catalog.
 import { connections, directoryAccess, execute, failure, matches, success } from './adapters.mjs';
 import { empty, hash, json, now, query, readBody, validToken } from './common.mjs';
 
-import { phoneReads, readWithHistory } from './whatsapp-history.mjs';
+import { listJoinedGroupThreads, phoneReads, readWithHistory } from './whatsapp-history.mjs';
 
 const modern = '2026-07-28';
 const legacy = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -176,12 +176,16 @@ async function toolRequest(call, req, env, grant, fetcher) {
   if (directory.denied) return rpcResult(call.id, failure('access_denied'));
   const access = {
     directoryCapability: directory.capability,
-    matchIndexedPins:
-      row.app_id === 'whatsapp' &&
-      params.name === 'whatsapp_list_observed_pins' &&
-      effective.includes('messaging.read')
+    messageRead: effective.includes('messaging.read')
   };
   const callRequested = () => execute(env, grant, row, params.name, args, fetcher, access);
+  const groupList = row.app_id === 'whatsapp' && params.name === 'list_threads' && row.operations.get('whatsapp_list_groups');
+  const groupsAllowed = groupList && groupList.required.every(id => effective.includes(id));
+  if (row.app_id === 'whatsapp' && params.name === 'list_threads' && args.cursor?.startsWith('groups:')) {
+    if (!groupsAllowed) return rpcResult(call.id, failure('access_denied'));
+    return rpcResult(call.id, await listJoinedGroupThreads(args, directoryArgs =>
+      execute(env, grant, row, 'whatsapp_list_groups', directoryArgs, fetcher, access)));
+  }
   const phoneName = row.app_id === 'whatsapp' && phoneReads.get(params.name);
   if (phoneName && row.operations.has(phoneName) && row.operations.get(phoneName).required.every(id => effective.includes(id))) {
     const callPhone = async phoneArgs => {
@@ -194,7 +198,7 @@ async function toolRequest(call, req, env, grant, fetcher) {
         return failure('access_denied');
       return execute(env, grant, row, phoneName, phoneArgs, fetcher, access);
     };
-    return rpcResult(call.id, await readWithHistory(params.name, args, callRequested, callPhone));
+    return rpcResult(call.id, await readWithHistory(params.name, args, callRequested, callPhone, groupsAllowed));
   }
   if (phoneName && args.cursor?.startsWith('phone:')) return rpcResult(call.id, failure('access_denied'));
   return rpcResult(call.id, await callRequested());

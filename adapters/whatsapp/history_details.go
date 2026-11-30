@@ -82,6 +82,16 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 	}
 	h.mu.Unlock()
 	if first {
+		onFailure := func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.sessions[grant] == s && s.details == meta && meta.state == "pending" {
+				meta.state = "failed"
+				if s.seq == 0 && s.state == "pending" {
+					s.state = "failed"
+				}
+			}
+		}
 		err = d.requestHistorySnapshot(ctx, grant, "history-details", recentHistoryRequest(), waE2E.HistorySyncType_RECENT_CONVERSATIONS_ON_DEMAND, func(snapshot *waHistorySync.HistorySync) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
@@ -95,16 +105,9 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 			if s.seq == 0 {
 				s.state = "received"
 			}
-		})
+		}, onFailure)
 		if err != nil {
-			h.mu.Lock()
-			if meta.state == "pending" {
-				meta.state = "failed"
-			}
-			if s.seq == 0 {
-				s.state = meta.state
-			}
-			h.mu.Unlock()
+			onFailure()
 		}
 	}
 	h.mu.Lock()

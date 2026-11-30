@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"go.mau.fi/whatsmeow/types"
 )
 
 const (
@@ -192,6 +194,40 @@ func (a *archive) position(scope, cursor string) (position, error) {
 }
 func (a *archive) scope(grant, op string, in opInput) string {
 	return a.mac("scope", grant, op, in.Query, in.Conversation)
+}
+
+// indexedHistoryAnchor reads only the native reference required by the phone.
+// Rows predating native-key storage, expired texts and deleted texts cannot anchor a request.
+func (a *archive) indexedHistoryAnchor(ctx context.Context, chat, alternate string) (*types.MessageInfo, error) {
+	if !a.active.Load() || chat == "" {
+		return nil, nil
+	}
+	// Older installations may have texts from before native keys were retained.
+	var hasKeys bool
+	if err := a.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='action_message_keys')").Scan(&hasKeys); err != nil {
+		return nil, err
+	}
+	if !hasKeys {
+		return nil, nil
+	}
+	var address, native string
+	var ms int64
+	var fromMe bool
+	err := a.db.QueryRowContext(ctx, `SELECT m.jid,k.native,m.ts,m.outgoing
+ FROM messages AS m JOIN action_message_keys AS k ON k.message=m.id
+ WHERE m.thread IN (?,?) AND m.ts>=? ORDER BY m.ts,m.id LIMIT 1`,
+		chat, alternate, a.now().Add(-historyAge).UnixMilli()).Scan(&address, &native, &ms, &fromMe)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	j, err := types.ParseJID(address)
+	if err != nil || j.IsEmpty() || (!directJID(j) && j.Server != types.GroupServer) || native == "" {
+		return nil, nil
+	}
+	return &types.MessageInfo{ID: native, Timestamp: time.UnixMilli(ms), MessageSource: types.MessageSource{Chat: j, IsFromMe: fromMe, IsGroup: j.Server == types.GroupServer}}, nil
 }
 
 func (a *archive) target(ctx context.Context, id, self string) (string, error) {
