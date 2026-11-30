@@ -40,6 +40,18 @@ const descriptions = {
     'Check a WhatsApp message receipt',
     'Check available evidence for one known outbound message and its conversation. Calling this tool starts watching that message for future receipts; it cannot recover earlier receipts. For a group, a reported receipt can refer to just one recipient. Unknown means no available evidence and never proves a message was unread.'
   ],
+  whatsapp_list_status_activity: [
+    'Observe WhatsApp Status activity',
+    'Start or refresh a five-minute watch for future plain-text Status events on this account. Returns anonymous opaque item IDs, observation times and expiry times. An empty result means no matching events observed. No Status text, media, sender or past feed is available.'
+  ],
+  whatsapp_list_observed_pins: [
+    'Observe new WhatsApp message pins',
+    'Start or refresh a five-minute watch for new time-bounded pin events in one known conversation. Returns only opaque IDs and timestamps; it does not list historical pins or read pinned messages. Unpins and expiry remove observed entries.'
+  ],
+  whatsapp_get_chat_settings: [
+    'Check WhatsApp chat pin and archive settings',
+    'Check the synced pinned and archived flags for one known chat. A null value means unknown. This does not enumerate pinned chats or expose message pins or content.'
+  ],
   send_message: [
     'Send a WhatsApp message',
     'Send the user’s requested text to a known WhatsApp conversation. Confirm the account and recipient when ambiguous. Use a fresh idempotency key per intended message and reuse it for a retry. Never retry delivery_unknown with a new key.'

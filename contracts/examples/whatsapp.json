@@ -27,6 +27,18 @@
     "whatsapp.receipts_read": {
       "label": "Check message receipts",
       "description": "Start watching a known outgoing message and check its observed delivery or read receipts. A group receipt can reflect a single recipient."
+    },
+    "whatsapp.status_activity_read": {
+      "label": "Observe Status activity",
+      "description": "Watch for new text Status activity for five minutes. Shares observation times and anonymous item IDs. Status text, media and senders stay private."
+    },
+    "whatsapp.pins_read": {
+      "label": "Observe message pins",
+      "description": "Watch one known chat for new message pins for five minutes. Shares opaque IDs and pin times without message text."
+    },
+    "whatsapp.chat_settings_read": {
+      "label": "Check chat settings",
+      "description": "Check whether a known chat is pinned or archived when WhatsApp has synced those settings to the linked device."
     }
   },
   "operations": {
@@ -37,7 +49,10 @@
     "whatsapp_list_groups": ["whatsapp.groups_read"],
     "whatsapp_list_communities": ["whatsapp.communities_read"],
     "whatsapp_list_contacts": ["whatsapp.contacts_read"],
-    "get_message_receipt": ["whatsapp.receipts_read"]
+    "get_message_receipt": ["whatsapp.receipts_read"],
+    "whatsapp_list_status_activity": ["whatsapp.status_activity_read"],
+    "whatsapp_list_observed_pins": ["whatsapp.pins_read"],
+    "whatsapp_get_chat_settings": ["whatsapp.chat_settings_read"]
   },
   "coverage": [
     {"id": "direct_chats", "label": "Direct chats", "support": "partial", "detail": "The chat list includes Message yourself and conversations with indexed text. It does not enumerate all past one-to-one chats.", "operations": ["list_threads"]},
@@ -47,9 +62,9 @@
     {"id": "read_text", "label": "Reading and searching text", "support": "partial", "detail": "Reads ordinary text captured after the first messaging read operation. The index holds up to seven days or 1,000 messages per account. Disappearing content is excluded.", "operations": ["list_threads", "read_thread", "search_messages"]},
     {"id": "old_history", "label": "Earlier chat history", "support": "unavailable", "detail": "The connector does not import earlier messages from the phone. Empty search results cannot establish that an older conversation or message never existed.", "operations": []},
     {"id": "send_text", "label": "Sending text", "support": "supported", "detail": "Sends text to a known conversation. Sending to a group or contact discovered through a directory also requires that directory permission.", "operations": ["send_message"]},
-    {"id": "chat_pins", "label": "Pinned chats", "support": "unavailable", "detail": "Pinned chat ordering and the list of pinned chats are unavailable.", "operations": []},
-    {"id": "message_pins", "label": "Pinned messages", "support": "unavailable", "detail": "The connector cannot list pinned messages or change message pins.", "operations": []},
-    {"id": "status_updates", "label": "WhatsApp Status updates", "support": "unavailable", "detail": "The ephemeral Status feed, including reading and posting updates, is unavailable.", "operations": []},
+    {"id": "chat_pins", "label": "Pinned chats", "support": "partial", "detail": "Checks synced pinned and archived flags for one known chat. Unknown settings return null. There is no list of pinned or archived chats.", "operations": ["whatsapp_get_chat_settings"]},
+    {"id": "message_pins", "label": "Pinned messages", "support": "partial", "detail": "A five-minute watch observes new, time-bounded message pins in one known chat. Returns up to 16 opaque IDs and timestamps. Earlier pins and pinned message text are unavailable.", "operations": ["whatsapp_list_observed_pins"]},
+    {"id": "status_updates", "label": "WhatsApp Status updates", "support": "partial", "detail": "A five-minute watch observes new plain-text WhatsApp Status activity. Returns up to 16 anonymous IDs and timestamps. The Status feed, text, senders, media and posting are unavailable.", "operations": ["whatsapp_list_status_activity"]},
     {"id": "receipts", "label": "Message receipts", "support": "partial", "detail": "Checks evidence for one known outgoing message. Watching starts on the first query for that message. In groups a receipt can reflect one recipient. Unknown does not mean unread.", "operations": ["get_message_receipt"]},
     {"id": "media", "label": "Media and attachments", "support": "unavailable", "detail": "The connector does not read, download or send images, audio, videos or documents.", "operations": []}
   ],

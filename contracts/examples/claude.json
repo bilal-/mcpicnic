@@ -11,7 +11,10 @@
     "whatsapp_list_groups",
     "whatsapp_list_communities",
     "whatsapp_list_contacts",
-    "get_message_receipt"
+    "get_message_receipt",
+    "whatsapp_list_status_activity",
+    "whatsapp_list_observed_pins",
+    "whatsapp_get_chat_settings"
   ],
   "transport": "mcp-streamable-http",
   "setup_docs": "https://mcpicnic.com/guide#claude"

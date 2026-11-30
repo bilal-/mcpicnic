@@ -93,6 +93,9 @@ class CapabilityContract(unittest.TestCase):
             "whatsapp_list_communities": "whatsapp.communities_read",
             "whatsapp_list_contacts": "whatsapp.contacts_read",
             "get_message_receipt": "whatsapp.receipts_read",
+            "whatsapp_list_status_activity": "whatsapp.status_activity_read",
+            "whatsapp_list_observed_pins": "whatsapp.pins_read",
+            "whatsapp_get_chat_settings": "whatsapp.chat_settings_read",
         }
         for name, required in expected.items():
             with self.subTest(operation=name):

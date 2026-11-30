@@ -162,6 +162,46 @@
         "observed_at": { "type": "string", "format": "date-time" }
       }
     },
+    "KnownChatInput": {
+      "type": "object", "additionalProperties": false, "required": ["connection_id", "conversation_id"],
+      "properties": { "connection_id": { "$ref": "#/$defs/Id" }, "conversation_id": { "$ref": "#/$defs/Id" } }
+    },
+    "ObservedItems": {
+      "type": "object", "additionalProperties": false,
+      "required": ["coverage", "watch_started_at", "watch_expires_at", "items"],
+      "properties": {
+        "coverage": { "const": "partial" },
+        "watch_started_at": { "type": "string", "format": "date-time" },
+        "watch_expires_at": { "type": "string", "format": "date-time" },
+        "items": {
+          "type": "array", "maxItems": 16,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["id", "observed_at", "expires_at"],
+            "properties": {
+              "id": { "$ref": "#/$defs/Id" },
+              "observed_at": { "type": "string", "format": "date-time" },
+              "expires_at": { "type": "string", "format": "date-time" }
+            }
+          }
+        }
+      }
+    },
+    "whatsapp_list_status_activity_input": {
+      "type": "object", "additionalProperties": false, "required": ["connection_id"],
+      "properties": { "connection_id": { "$ref": "#/$defs/Id" } }
+    },
+    "whatsapp_list_status_activity_output": { "$ref": "#/$defs/ObservedItems" },
+    "whatsapp_list_observed_pins_input": { "$ref": "#/$defs/KnownChatInput" },
+    "whatsapp_list_observed_pins_output": { "$ref": "#/$defs/ObservedItems" },
+    "whatsapp_get_chat_settings_input": { "$ref": "#/$defs/KnownChatInput" },
+    "whatsapp_get_chat_settings_output": {
+      "type": "object", "additionalProperties": false, "required": ["coverage", "pinned", "archived"],
+      "properties": {
+        "coverage": { "enum": ["unknown", "partial"] },
+        "pinned": { "enum": [true, false, null] },
+        "archived": { "enum": [true, false, null] }
+      }
+    },
     "ErrorResult": {
       "type": "object", "additionalProperties": false, "required": ["code", "message"],
       "properties": {

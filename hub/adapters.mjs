@@ -94,6 +94,7 @@ export function matches(value, schema) {
       return (
         Array.isArray(value) &&
         (!schema.minItems || value.length >= schema.minItems) &&
+        (schema.maxItems === undefined || value.length <= schema.maxItems) &&
         (!schema.uniqueItems || new Set(value).size === value.length) &&
         value.every((v) => matches(v, schema.items))
       );

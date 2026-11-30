@@ -59,6 +59,18 @@ async function setup(t) {
       args,
       directoryCapability: headers.get('X-MCPicnic-Directory-Capability')
     });
+    if (['whatsapp_list_status_activity', 'whatsapp_list_observed_pins'].includes(name)) {
+      return Response.json({
+        coverage: 'partial',
+        watch_started_at: '2026-12-01T10:00:00Z',
+        watch_expires_at: '2026-12-01T10:05:00Z',
+        items: [
+          { id: 'opaque-observation', observed_at: '2026-12-01T10:00:15Z', expires_at: '2026-12-01T10:04:00Z' }
+        ]
+      });
+    }
+    if (name === 'whatsapp_get_chat_settings')
+      return Response.json({ coverage: 'unknown', pinned: null, archived: null });
     if (name.startsWith('whatsapp_list_')) {
       const prefix = {
         whatsapp_list_groups: 'wdg',
@@ -610,8 +622,12 @@ test('coverage describes connector limits and per-account access without reading
   assert.equal(byId(read, 'groups').support, 'supported');
   assert.deepEqual(byId(groups, 'groups').allowed_operations, ['whatsapp_list_groups']);
   assert.deepEqual(byId(groups, 'read_text').allowed_operations, []);
-  for (const id of ['old_history', 'chat_pins', 'message_pins', 'status_updates', 'media']) {
+  for (const id of ['old_history', 'media']) {
     assert.equal(byId(read, id).support, 'unavailable');
+    assert.deepEqual(byId(read, id).allowed_operations, []);
+  }
+  for (const id of ['chat_pins', 'message_pins', 'status_updates']) {
+    assert.equal(byId(read, id).support, 'partial');
     assert.deepEqual(byId(read, id).allowed_operations, []);
   }
   assert.equal(byId(read, 'direct_chats').support, 'partial');
@@ -638,4 +654,51 @@ test('coverage registration rejects duplicate IDs, invalid support states and un
     [{ ...feature, operations: ['does_not_exist'] }]
   ])
     assert.throws(() => validateCoverage({ ...example, coverage }), /Invalid feature coverage/);
+});
+
+test('Status observations, message-pin observations, chat settings and receipts are independent', async (t) => {
+  const s = await setup(t),
+    client = await s.register(),
+    account = { connection_id: 'a1' };
+  const knownChat = { ...account, conversation_id: 'local-chat' };
+  const cases = [
+    ['whatsapp.status_activity_read', 'whatsapp_list_status_activity', account],
+    ['whatsapp.pins_read', 'whatsapp_list_observed_pins', knownChat],
+    ['whatsapp.chat_settings_read', 'whatsapp_get_chat_settings', knownChat],
+    ['whatsapp.receipts_read', 'get_message_receipt', { ...knownChat, message_id: 'local-message' }]
+  ];
+  const call = async (token, name, args) =>
+    (await (await s.rpc(token, 'tools/call', { name, arguments: args })).json()).result;
+  const old = await s.grant(client, alice, [s.pick('a1', 'messaging.read', 'messaging.send')]);
+  for (const [, name, args] of cases) assert.equal((await call(old.access_token, name, args)).isError, true);
+  assert.equal(s.calls.length, 0);
+  for (const [cap, name, args] of cases) {
+    const grant = await s.grant(client, alice, [s.pick('a1', cap)]),
+      token = grant.access_token;
+    const tools = (await (await s.rpc(token, 'tools/list')).json()).result.tools.map((tool) => tool.name);
+    assert.deepEqual(new Set(tools), new Set(['list_inboxes', name]));
+    assert.equal((await call(token, name, args)).isError, undefined);
+    for (const [, other, otherArgs] of cases.filter((other) => other[1] !== name)) {
+      assert.equal((await call(token, other, otherArgs)).isError, true);
+    }
+    assert.equal((await call(token, 'read_thread', knownChat)).isError, true);
+    assert.equal(
+      (await call(token, 'send_message', { ...knownChat, text: 'Synthetic', idempotency_key: 'test' })).isError,
+      true
+    );
+    if (args.conversation_id)
+      assert.equal((await call(token, name, { ...args, conversation_id: 'wdg.target' })).isError, true);
+  }
+  assert.equal(s.calls.length, 4);
+  const schema = apps.whatsapp.operations.whatsapp_list_status_activity.tool.outputSchema;
+  const item = { id: 'one', observed_at: '2026-12-01T10:00:15Z', expires_at: '2026-12-01T10:04:00Z' };
+  const specimen = {
+    coverage: 'partial',
+    watch_started_at: '2026-12-01T10:00:00Z',
+    watch_expires_at: '2026-12-01T10:05:00Z',
+    items: []
+  };
+  assert(matches(specimen, schema));
+  assert.equal(matches({ ...specimen, items: [{ ...item, text: 'unexpected personal content' }] }, schema), false);
+  assert.equal(matches({ ...specimen, items: Array.from({ length: 17 }, () => item) }, schema), false);
 });
