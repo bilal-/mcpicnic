@@ -24,6 +24,8 @@ The first time an authorized assistant lists WhatsApp chats, searches messages o
 
 MCPicnic keeps a keyed fingerprint and a result for each send attempt for 48 hours so a retry can be recognized even after a restart. The deduplication record stores no message text. The hosted service keeps the index and device state on its encrypted volume. Self-hosted operators control storage encryption and backup retention.
 
+Joined groups, communities, named contacts and receipt checks have separate permissions. A selected directory shares the names the linked device can supply with the authorized assistant. Receipt lookup can watch a known outgoing message for future delivery or read events. The watch stores opaque account-local message and chat IDs, audience type, observed stage and time. It keeps no participant names or message bodies. Each account retains at most 1,000 watches for up to seven days. The short-lived send record can verify WhatsApp acceptance for new sends on the same conversation. Earlier read or delivery events cannot be reconstructed by waiting.
+
 MCPicnic sends WhatsApp the name `MCPicnic` when registering a linked device. The device name contains no sign-in email or account label.
 
 WhatsApp receives linked-device traffic when you pair. The library we use also sends WhatsApp a time-derived session identifier after a successful pairing. That notice contains no message text or search history. The [adapter documentation](adapters/whatsapp/README.md) describes this provider behavior.

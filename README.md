@@ -11,7 +11,7 @@ Connect an app account once. Choose which assistants can use it and what each on
 
 The hosted pilot accepts invited Google accounts. Open [Your connections](https://mcpicnic.com/connections), link WhatsApp from your phone, then add `https://mcpicnic.com/mcp` as a custom connector in Claude. Approve the accounts and actions you want to share. The [tester guide](https://mcpicnic.com/guide) walks through your first self-chat test and revocation.
 
-You can link multiple WhatsApp numbers, use independent read and send grants, list available conversations, search recent text, read a thread and send a text message. Search coverage is partial. MCPicnic does not collect product telemetry. See [privacy and retention](PRIVACY.md) before pairing. MCPicnic is an independent project and uses an unofficial WhatsApp linked-device library.
+You can link multiple WhatsApp numbers, use independent read and send grants, list available conversations, search recent text, read a thread and send a text message. For group and community membership, known contacts, receipts, and the limits of chat history, see the [WhatsApp coverage contract](contracts/whatsapp.md). Search coverage is partial. MCPicnic does not collect product telemetry. See [privacy and retention](PRIVACY.md) before pairing. MCPicnic is an independent project and uses an unofficial WhatsApp linked-device library.
 
 ## Self-host
 
