@@ -156,6 +156,8 @@
       "properties": {
         "state": { "enum": ["unknown", "accepted", "delivered", "read", "played"] },
         "audience": { "enum": ["unknown", "direct", "group"] },
+        "recipient_scope": { "enum": ["individual", "at_least_one", "unknown"] },
+        "watching_since": { "type": "string", "format": "date-time" },
         "coverage": { "const": "partial" },
         "observed_at": { "type": "string", "format": "date-time" }
       }

@@ -102,6 +102,10 @@ class CapabilityContract(unittest.TestCase):
                 self.assertIn(name + "_output", TOOLS["$defs"])
         receipt = Draft202012Validator({**TOOLS, "$ref": "#/$defs/get_message_receipt_output"}, format_checker=FormatChecker())
         receipt.validate({"state": "unknown", "audience": "unknown", "coverage": "partial"})
+        receipt.validate({"state": "read", "audience": "group", "coverage": "partial",
+                          "recipient_scope": "at_least_one", "watching_since": "2026-11-30T06:00:00Z"})
+        with self.assertRaises(ValidationError):
+            receipt.validate({"state": "read", "audience": "group", "coverage": "partial", "recipient_scope": "all"})
         with self.assertRaises(ValidationError):
             receipt.validate({"state": "unread", "audience": "group", "coverage": "partial"})
 
