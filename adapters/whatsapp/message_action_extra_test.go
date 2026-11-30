@@ -285,3 +285,43 @@ func TestEditedKnownTargetAndHistoricalSecretIsolation(t *testing.T) {
 		t.Fatal("secret crossed grants", err)
 	}
 }
+
+func TestNativeActionKeysFollowRecentTextLifetime(t *testing.T) {
+	d, _ := directoryFixture(t)
+	ctx := t.Context()
+	a := d.archive
+	j := types.NewJID("333", types.GroupServer)
+	sender := types.NewJID("123", types.DefaultUserServer)
+	ev := &events.Message{Info: types.MessageInfo{ID: "native", Timestamp: a.now(), MessageSource: types.MessageSource{Chat: j, Sender: sender, IsGroup: true}}, Message: &waE2E.Message{Conversation: proto.String("indexed discussion")}}
+	id, chat := a.messageID(j.String(), ev.Info.ID), a.threadID(j.String())
+	d.rememberIndexedAction(ctx, ev)
+	if _, err := d.findActionRecord("g", chat, id); err != missing {
+		t.Fatal("indexed while read was inactive")
+	}
+	if err := a.activate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d.rememberIndexedAction(ctx, ev)
+	if _, err := d.findActionRecord("g", chat, id); err != missing {
+		t.Fatal("retained key without visible text")
+	}
+	if err := a.put(ctx, j.String(), ev.Info.ID, "Group", "Ada", ev.Message.GetConversation(), ev.Info.Timestamp, false); err != nil {
+		t.Fatal(err)
+	}
+	d.rememberIndexedAction(ctx, ev)
+	r, err := d.findActionRecord("g", chat, id)
+	if err != nil || r.info.ID != "native" || r.info.Sender != sender || r.summary.Text != "indexed discussion" {
+		t.Fatal("search result could not be addressed", err)
+	}
+	if _, err = d.findActionRecord("g", a.threadID("someone_else"), id); err != missing {
+		t.Fatal("target leaked across chats")
+	}
+	d.removeIndexed(ctx, j.String(), ev.Info.ID)
+	if _, err = d.findActionRecord("g", chat, id); err != missing {
+		t.Fatal("deleted message still actionable")
+	}
+	var n int
+	if err = a.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM action_message_keys").Scan(&n); err != nil || n != 0 {
+		t.Fatal("deleted key survived", n, err)
+	}
+}

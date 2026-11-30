@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -361,5 +362,106 @@ func TestHistoricalAlternateIdentifiersAndConcurrentAnchors(t *testing.T) {
 	d.observeHistory(ctx, historyNotification(t, d, "peer-2", "stale", snap))
 	if x := historyCall(t, d, "grant", "whatsapp_read_history", chat).(historicalTexts); len(x.Messages) != 0 {
 		t.Fatal("late chunk resurrected cleared conversation")
+	}
+}
+
+func TestNewPairingOffersNeedHistoricalConsentAndRespectClear(t *testing.T) {
+	for _, revoke := range []bool{false, true} {
+		t.Run(fmt.Sprintf("clear=%v", revoke), func(t *testing.T) {
+			d, p := historyFixture(t)
+			now := time.Now().UTC().Truncate(time.Second)
+			d.archive.now = func() time.Time { return now }
+			ctx := t.Context()
+			j := "333@g.us"
+			blob := &waHistorySync.HistorySync{SyncType: waHistorySync.HistorySync_INITIAL_BOOTSTRAP.Enum(), Conversations: []*waHistorySync.Conversation{{ID: &j, Messages: []*waHistorySync.HistorySyncMsg{historyWebMessage(j, "before", "older phone text", now.Add(-2*time.Hour))}}}}
+			offer := historyNotification(t, d, "", "offer", blob)
+			inline := offer.Message.GetProtocolMessage().GetHistorySyncNotification()
+			compressed := inline.GetInitialHistBootstrapInlinePayload()
+			remote := proto.Clone(inline).(*waE2E.HistorySyncNotification)
+			remote.InitialHistBootstrapInlinePayload = nil
+			remote.PeerDataRequestSessionID = nil
+			remote.DirectPath = new("/v/t/bootstrap")
+			remote.FileLength = new(uint64(len(compressed)))
+			remote.MediaKey = bytes.Repeat([]byte{4}, 32)
+			remote.FileSHA256 = bytes.Repeat([]byte{5}, 32)
+			remote.FileEncSHA256 = bytes.Repeat([]byte{6}, 32)
+			offer.Message.ProtocolMessage.HistorySyncNotification = remote
+			d.observeHistory(ctx, offer)
+			if d.historical.pairOffers != nil {
+				t.Fatal("offer admitted outside pairing")
+			}
+			d.observeHistory(ctx, &events.PairSuccess{})
+			d.observeHistory(ctx, &events.Disconnected{}) // Expected immediate post-QR transport restart.
+			offer.Message.ProtocolMessage.HistorySyncNotification = inline
+			d.observeHistory(ctx, offer)
+			if d.historical.pairOffers == nil || len(d.historical.pairOffers.byID) != 0 {
+				t.Fatal("pairing retained inline data")
+			}
+			offer.Message.ProtocolMessage.HistorySyncNotification = remote
+			started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var calls atomic.Int32
+			p.remote = func(file whatsmeow.File) error {
+				calls.Add(1)
+				close(started)
+				<-release
+				_, err := file.Write(compressed)
+				close(done)
+				return err
+			}
+			d.observeHistory(ctx, offer)
+			if calls.Load() != 0 || len(d.historical.pairOffers.byID) != 1 {
+				t.Fatal("automatic download")
+			}
+			if _, err := d.execute(ctx, "legacy", "list_threads", opInput{Limit: 10}); err != nil {
+				t.Fatal(err)
+			}
+			if calls.Load() != 0 {
+				t.Fatal("old read access triggered history download")
+			}
+			p.err = errors.New("uncorrelated or unsupported peer request")
+			historyCall(t, d, "approved", "whatsapp_search_history", opInput{Limit: 10, Query: "older"})
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("consented offer never downloaded")
+			}
+			if revoke {
+				d.observeHistory(ctx, &events.ClearChat{JID: types.NewJID("333", types.GroupServer)})
+				if d.historical.pairOffers != nil {
+					t.Fatal("clear retained offers")
+				}
+			}
+			close(release)
+			<-done
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				d.historical.mu.Lock()
+				s := d.historical.sessions["approved"]
+				jobs := s.offerJobs
+				count := len(s.texts)
+				d.historical.mu.Unlock()
+				if jobs == 0 {
+					if (!revoke && count != 1) || (revoke && count != 0) {
+						t.Fatalf("revoked=%v texts=%d", revoke, count)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("offer did not finish")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if revoke {
+				return
+			}
+			q := historyCall(t, d, "approved", "whatsapp_search_history", opInput{Limit: 5, Query: "older"}).(historicalTexts)
+			if len(q.Messages) != 1 || q.State != "received" || calls.Load() != 1 {
+				t.Fatal(q)
+			}
+			live, err := d.execute(ctx, "legacy", "search_messages", opInput{Query: "older", Limit: 5})
+			if err != nil || len(live.(messagePage).Messages) != 0 {
+				t.Fatal("pair history leaked into old grant")
+			}
+		})
 	}
 }

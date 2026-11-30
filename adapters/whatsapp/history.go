@@ -26,6 +26,9 @@ type historicalChat struct {
 	jid types.JID
 }
 type historySession struct {
+	pairOpened                        map[string]bool
+	offerJobs                         int
+	phoneFailed                       bool
 	grant                             string
 	deletedDirect                     map[string]bool
 	expired                           bool
@@ -74,6 +77,11 @@ func (d *whatsappDevice) clearHistory() {
 	h := &d.historical
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	d.clearHistoryLocked()
+}
+func (d *whatsappDevice) clearHistoryLocked() {
+	h := &d.historical
+	d.stopPairOffersLocked()
 	for _, s := range h.sessions {
 		s.timer.Stop()
 	}
@@ -156,6 +164,7 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 		h.mu.Unlock()
 		return nil, err
 	}
+	d.consumeOfferedHistoryLocked(grant, s)
 	in.Conversation = s.resolveChat(in.Conversation, in.directoryAltID)
 	if s.state == "pending" && !now.Before(s.pendingUntil) {
 		s.state = "timed_out"
@@ -196,6 +205,7 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 	}
 	if request != nil && earlier == nil {
 		s.seq++
+		s.phoneFailed = false
 		s.state = "pending"
 		s.pendingUntil = now.Add(historyResponseWindow)
 	}
@@ -220,7 +230,10 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 			if earlier != nil {
 				earlier.state = "failed"
 			} else if s.seq == seq && s.state == "pending" {
-				s.state = "failed"
+				s.phoneFailed = true
+				if s.offerJobs == 0 {
+					s.state = "failed"
+				}
 				s.retryAfter = d.archive.now().Add(15 * time.Second)
 			}
 			h.mu.Unlock()
@@ -322,11 +335,7 @@ func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.His
 			continue
 		}
 		if !c.GetLocked() && c.EphemeralExpiration != nil && c.EphemeralSettingTimestamp != nil {
-			if timers, ok := any(d).(interface {
-				observeConversationTimer(context.Context, *waHistorySync.Conversation)
-			}); ok {
-				timers.observeConversationTimer(context.Background(), c)
-			}
+			d.observeConversationTimer(context.Background(), c)
 		}
 		if c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetIsParentGroup() {
 			d.removeHistoricalChat(s, id)

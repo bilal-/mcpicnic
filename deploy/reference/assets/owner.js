@@ -154,7 +154,7 @@ async function consent() {
       input.value = permission.id;
       label.append(
         input,
-        document.createTextNode(' ' + permission.label + ' — ' + permission.description),
+        document.createTextNode(' ' + permission.label + ' — ' + permission.description + (permission.requires?.length ? ' Also select ' + permission.requires.map(id => permissions.find(cap => cap.id === id).label).join(', ') + '.' : '')),
       );
       group.append(label);
     }

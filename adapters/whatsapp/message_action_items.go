@@ -69,10 +69,11 @@ type actionRecord struct {
 }
 type actionScope struct{ grant, chat string }
 type actionWindow struct {
-	observe bool
-	jid     types.JID
-	expires time.Time
-	records map[string]*actionRecord
+	alternate types.JID
+	observe   bool
+	jid       types.JID
+	expires   time.Time
+	records   map[string]*actionRecord
 }
 type messageActionState struct {
 	mu         sync.Mutex
@@ -108,6 +109,14 @@ func (d *whatsappDevice) resetMessageActions() {
 func (d *whatsappDevice) openActionWindow(grant string, jid types.JID, observe bool) (actionScope, error) {
 	jid = d.chatJID(jid)
 	scope := actionScope{grant, d.archive.threadID(jid.String())}
+	var alternate types.JID
+	if d.directory != nil && directJID(jid) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if other, err := d.directory.alternate(ctx, jid); err == nil && directJID(other) {
+			alternate = d.chatJID(other)
+		}
+	}
 	now := d.archive.now()
 	s := &d.actions
 	s.mu.Lock()
@@ -123,6 +132,9 @@ func (d *whatsappDevice) openActionWindow(grant string, jid types.JID, observe b
 		}
 		w = &actionWindow{jid: jid, records: map[string]*actionRecord{}}
 		s.windows[scope] = w
+	}
+	if !alternate.IsEmpty() {
+		w.alternate = alternate
 	}
 	w.expires = now.Add(actionTTL)
 	w.observe = w.observe || observe
@@ -222,7 +234,9 @@ func (d *whatsappDevice) findActionRecord(grant, chat, id string) (*actionRecord
 			return &actionRecord{info: info, summary: actionItem{ID: id, Kind: "text", Text: text, Outgoing: info.IsFromMe}}, nil
 		}
 	}
-	return nil, missing
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return d.indexedActionRecord(ctx, chat, id)
 }
 func pollOf(m *waE2E.Message) *waE2E.PollCreationMessage {
 	for _, p := range []*waE2E.PollCreationMessage{m.GetPollCreationMessage(), m.GetPollCreationMessageV2(), m.GetPollCreationMessageV3(), m.GetPollCreationMessageV5(), m.GetPollCreationMessageV6()} {
@@ -366,13 +380,15 @@ func (d *whatsappDevice) removeActionItems(chat types.JID, target string, throug
 	s := &d.actions
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cid := d.archive.threadID(d.chatJID(chat).String())
-	for scope, w := range s.windows {
-		if scope.chat != cid {
+	jid := d.chatJID(chat)
+	for _, w := range s.windows {
+		if !w.matchesJID(jid) {
 			continue
 		}
 		if target != "" {
-			delete(w.records, d.archive.messageID(d.chatJID(chat).String(), target))
+			if r := w.nativeRecord(d.archive, target); r != nil {
+				delete(w.records, r.summary.ID)
+			}
 			continue
 		}
 		for key, r := range w.records {
@@ -415,7 +431,6 @@ func (d *whatsappDevice) observeActionMessage(ctx context.Context, grant string,
 		return
 	}
 	jid := d.chatJID(e.Info.Chat)
-	cid := d.archive.threadID(jid.String())
 	m := e.Message
 	if p := m.GetProtocolMessage(); p != nil {
 		if p.GetType() == waE2E.ProtocolMessage_REVOKE {
@@ -444,13 +459,13 @@ func (d *whatsappDevice) observeActionMessage(ctx context.Context, grant string,
 	var eligible []actionScope
 	var targetRecord *actionRecord
 	for scope := range s.windows {
-		if scope.chat != cid || (grant != "" && scope.grant != grant) {
+		if !s.windows[scope].matchesJID(jid) || (grant != "" && scope.grant != grant) {
 			continue
 		}
 		w := s.windows[scope]
 		watchPoll := false
 		if vote := m.GetPollUpdateMessage(); vote != nil {
-			target := w.records[d.archive.messageID(jid.String(), vote.GetPollCreationMessageKey().GetID())]
+			target := w.nativeRecord(d.archive, vote.GetPollCreationMessageKey().GetID())
 			watchPoll = target != nil && target.watchPollUntil.After(d.archive.now())
 		}
 		if w.observe || ownSend || watchPoll {
@@ -461,7 +476,7 @@ func (d *whatsappDevice) observeActionMessage(ctx context.Context, grant string,
 					id = m.GetEncEventResponseMessage().GetEventCreationMessageKey().GetID()
 				}
 				if id != "" {
-					if r := w.records[d.archive.messageID(jid.String(), id)]; r != nil && len(r.historySecret) == 32 {
+					if r := w.nativeRecord(d.archive, id); r != nil && len(r.historySecret) == 32 {
 						v := *r
 						targetRecord = &v
 					}
@@ -562,8 +577,7 @@ func (d *whatsappDevice) observeActionMessage(ctx context.Context, grant string,
 			continue
 		}
 		if target != "" {
-			id := d.archive.messageID(jid.String(), target)
-			r := w.records[id]
+			r := w.nativeRecord(d.archive, target)
 			if r == nil {
 				continue
 			}
@@ -621,11 +635,10 @@ func (d *whatsappDevice) setObservedStar(j types.JID, native string, value bool)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.prune(d.archive.now())
-	jid := d.chatJID(j).String()
-	cid, id := d.archive.threadID(jid), d.archive.messageID(jid, native)
-	for scope, w := range s.windows {
-		if scope.chat == cid {
-			if r := w.records[id]; r != nil {
+	jid := d.chatJID(j)
+	for _, w := range s.windows {
+		if w.matchesJID(jid) {
+			if r := w.nativeRecord(d.archive, native); r != nil {
 				r.summary.Starred = proto.Bool(value)
 			}
 		}
@@ -657,16 +670,16 @@ func (d *whatsappDevice) updateActionText(ctx context.Context, j types.JID, id s
 		text = m.GetExtendedTextMessage().GetText()
 	}
 	retain := text != "" && c.GetExpiration() == 0 && c.GetEphemeralSettingTimestamp() == 0 && !e.IsEphemeral && !e.IsViewOnce && !e.IsSpoiler && !d.skipUncertainOutgoing(ctx, e)
-	key := d.archive.messageID(j.String(), id)
+	jid := d.chatJID(j)
 	s := &d.actions
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.prune(d.archive.now())
-	for scope, w := range s.windows {
-		if scope.chat != d.archive.threadID(j.String()) {
+	for _, w := range s.windows {
+		if !w.matchesJID(jid) {
 			continue
 		}
-		r := w.records[key]
+		r := w.nativeRecord(d.archive, id)
 		if r == nil {
 			continue
 		}
@@ -674,9 +687,22 @@ func (d *whatsappDevice) updateActionText(ctx context.Context, j types.JID, id s
 			continue
 		}
 		if !retain || r.summary.Kind != "text" {
-			delete(w.records, key)
+			delete(w.records, r.summary.ID)
 			continue
 		}
 		r.summary.Text = bounded(text, 4096)
 	}
+}
+
+func (w *actionWindow) matchesJID(j types.JID) bool {
+	return j == w.jid || (!j.IsEmpty() && j == w.alternate)
+}
+func (w *actionWindow) nativeRecord(a *archive, native string) *actionRecord {
+	if r := w.records[a.messageID(w.jid.String(), native)]; r != nil {
+		return r
+	}
+	if !w.alternate.IsEmpty() {
+		return w.records[a.messageID(w.alternate.String(), native)]
+	}
+	return nil
 }

@@ -81,6 +81,7 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 		}
 	}
 	preserveContent := false
+	var sentEvent *events.Message
 	key := d.archive.mac("send", grant, in.Key)
 	result, err := d.archive.send(ctx, self, grant, in, d.Status() == "ready", func(ctx context.Context, address, text string) (string, error) {
 		jid, err := types.ParseJID(address)
@@ -98,10 +99,16 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 		}
 		preserveContent = !protected
 		response, err := d.client.SendMessage(ctx, jid, msg)
+		if err == nil && !protected {
+			sentEvent = &events.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: jid, Sender: identity.jid, IsFromMe: true, IsGroup: jid.Server == types.GroupServer}, ID: response.ID, Timestamp: response.Timestamp}, Message: msg}
+		}
 		return response.ID, err
 	}, func() bool { return preserveContent })
 	if err != nil {
 		return nil, err
+	}
+	if sentEvent != nil {
+		d.rememberIndexedAction(ctx, sentEvent)
 	}
 	return d.archive.decorateSendTimer(ctx, key, result.(sent)), nil
 }
@@ -154,7 +161,9 @@ func (d *whatsappDevice) indexEvent(ctx context.Context, e *events.Message) {
 	if jid.Server == types.GroupServer {
 		label = "Group " + d.archive.threadID(address)[:6]
 	}
-	_ = d.archive.put(ctx, address, e.Info.ID, label, sender, body, e.Info.Timestamp, e.Info.IsFromMe)
+	if err := d.archive.put(ctx, address, e.Info.ID, label, sender, body, e.Info.Timestamp, e.Info.IsFromMe); err == nil {
+		d.rememberIndexedAction(ctx, e)
+	}
 }
 func (d *whatsappDevice) removeIndexed(ctx context.Context, jid, id string) {
 	if id != "" {

@@ -46,10 +46,11 @@ type historyFlight struct {
 }
 
 type deviceHistory struct {
-	mu       sync.Mutex
-	peer     historyPeer // Injectable transport for protocol tests.
-	flights  map[string]*historyFlight
-	sessions map[string]*historySession
+	pairOffers *pairingHistoryOffers
+	mu         sync.Mutex
+	peer       historyPeer // Injectable transport for protocol tests.
+	flights    map[string]*historyFlight
+	sessions   map[string]*historySession
 }
 
 func (d *whatsappDevice) historyPeer() historyPeer {
@@ -128,13 +129,42 @@ func (d *whatsappDevice) finishHistoryFlight(id string, f *historyFlight) {
 
 func (d *whatsappDevice) observeHistory(ctx context.Context, event any) {
 	switch e := event.(type) {
-	case *events.Disconnected, *events.LoggedOut:
+	case *events.PairSuccess:
+		d.historical.mu.Lock()
+		d.beginPairOffersLocked(d.archive.now().Add(historyCacheLifetime), true)
+		d.historical.mu.Unlock()
+	case *events.Disconnected:
+		d.historical.mu.Lock()
+		// The library normally reconnects once immediately after pairing.
+		var until time.Time
+		if p := d.historical.pairOffers; p != nil && p.firstReconnect && len(p.byID) == 0 {
+			until = p.until
+		}
+		d.clearHistoryLocked()
+		if d.archive.now().Before(until) {
+			d.beginPairOffersLocked(until, false)
+		}
+		d.historical.mu.Unlock()
+	case *events.LoggedOut:
 		d.clearHistory()
+	case *events.PrivacySettings, *events.Blocklist:
+		d.invalidatePairOffers()
+	case *events.AppState:
+		if e.SyncActionValue != nil && (e.GetChatLockSettings() != nil || e.GetLockChatAction() != nil) {
+			d.clearHistory()
+		}
+	case *events.GroupInfo:
+		if e.Ephemeral != nil || e.Delete != nil || len(e.Leave) > 0 {
+			d.invalidatePairOffers()
+		}
 	case *events.ClearChat:
+		d.invalidatePairOffers()
 		d.forgetHistoryChat(e.JID)
 	case *events.DeleteChat:
+		d.invalidatePairOffers()
 		d.forgetHistoryChat(e.JID)
 	case *events.DeleteForMe:
+		d.invalidatePairOffers()
 		d.forgetHistoryMessage(e.ChatJID, e.MessageID)
 	case *events.Message:
 		if e == nil || e.Message == nil {
@@ -145,9 +175,14 @@ func (d *whatsappDevice) observeHistory(ctx context.Context, event any) {
 			d.receiveHistoryNotification(ctx, e, n)
 			return
 		}
+		if pm != nil && pm.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SETTING {
+			d.invalidatePairOffers()
+		}
 		if pm != nil && (pm.GetType() == waE2E.ProtocolMessage_REVOKE || pm.GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT) {
+			d.invalidatePairOffers()
 			d.forgetHistoryMessage(e.Info.Chat, pm.GetKey().GetID())
 		} else if e.IsEdit || e.Info.Edit != types.EditAttributeEmpty {
+			d.invalidatePairOffers()
 			d.forgetHistoryMessage(e.Info.Chat, e.Info.ID)
 		}
 	}
@@ -169,6 +204,9 @@ func (d *whatsappDevice) receiveHistoryNotification(ctx context.Context, e *even
 	}
 	if n.GetFileLength() > maxCompressedHistory || len(n.GetInitialHistBootstrapInlinePayload()) > maxCompressedHistory ||
 		proto.Size(n)-len(n.GetInitialHistBootstrapInlinePayload()) > 32768 {
+		return
+	}
+	if d.rememberPairOffer(e.Info.ID, n) {
 		return
 	}
 	h := &d.historical

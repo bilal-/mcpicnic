@@ -195,12 +195,14 @@ async function pending(req, db, id) {
 async function consentAccounts(env, subject, assistant, fetcher) {
   const permitted = new Map();
   for (const app of Object.values(apps)) {
-    const ids = new Set(supportedOperations(app, assistant).flatMap(([, operation]) => operation.required));
-    if (ids.size)
-      permitted.set(
-        app.id,
-        app.capabilities.filter((capability) => ids.has(capability.id))
-      );
+    const requirements = supportedOperations(app, assistant).map(([, operation]) => operation.required);
+    const offered = app.capabilities.flatMap(capability => {
+      const uses = requirements.filter(required => required.includes(capability.id));
+      if (!uses.length) return [];
+      const requires = uses[0].filter(id => id !== capability.id && uses.every(required => required.includes(id)));
+      return [{ ...capability, ...(requires.length && { requires }) }];
+    });
+    if (offered.length) permitted.set(app.id, offered);
   }
   const accounts = await connections(env, subject, fetcher, [...permitted.keys()]);
   return accounts.map((account) => ({ ...account, capabilities: permitted.get(account.app_id) }));
