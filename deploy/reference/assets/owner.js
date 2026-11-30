@@ -140,10 +140,11 @@ async function consent() {
   holder.replaceChildren();
   for (const account of data.accounts) {
     const group = document.createElement('fieldset');
+    group.disabled = account.status === 'needs_pairing';
     group.dataset.app = account.app_id;
     group.dataset.connection = account.connection_id;
     const title = document.createElement('legend');
-    title.textContent = account.label;
+    title.textContent = group.disabled ? account.label + ' · Reconnect in WhatsApp' : account.label;
     group.append(title);
     for (const permission of data.capabilities) {
       const label = document.createElement('label');
@@ -158,14 +159,14 @@ async function consent() {
     }
     holder.append(group);
   }
-  if (!data.accounts.length)
+  if (!data.accounts.some(account => account.status !== 'needs_pairing'))
     message('Link a WhatsApp account on the home page, then restart authorization in Claude.');
 }
 
 async function decide(decision) {
   const connections = [];
   if (decision === 'allow') {
-    for (const group of el('choices').querySelectorAll('fieldset')) {
+    for (const group of el('choices').querySelectorAll('fieldset:not(:disabled)')) {
       const permissions = [...group.querySelectorAll('input:checked')].map((input) => input.value);
       if (permissions.length)
         connections.push({
