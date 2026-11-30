@@ -11,7 +11,6 @@ import (
 	"mime"
 	"net"
 	"net/http"
-	"net/mail"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -45,8 +44,7 @@ func handler(m *manager, token string) http.Handler {
 	mux.HandleFunc("POST /v1/pairings", func(w http.ResponseWriter, r *http.Request) {
 		content, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		var req struct {
-			Label        string `json:"label"`
-			AccountEmail string `json:"account_email,omitempty"`
+			Label string `json:"label"`
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
 		dec.DisallowUnknownFields()
@@ -59,16 +57,7 @@ func handler(m *manager, token string) http.Handler {
 			writeJSON(w, 400, map[string]string{"error": "invalid_label"})
 			return
 		}
-		deviceName := "MCPicnic"
-		if email := req.AccountEmail; email != "" {
-			address, err := mail.ParseAddress(email)
-			if err != nil || address.Address != email || len(email) > 254 || strings.IndexFunc(email, unicode.IsControl) >= 0 {
-				writeJSON(w, 400, map[string]string{"error": "invalid_account_email"})
-				return
-			}
-			deviceName += " (" + email + ")"
-		}
-		p, err := m.begin(r.Context(), r.Header.Get("X-MCPicnic-Owner"), req.Label, deviceName)
+		p, err := m.begin(r.Context(), r.Header.Get("X-MCPicnic-Owner"), req.Label)
 		if err != nil {
 			failure(w, err)
 			return

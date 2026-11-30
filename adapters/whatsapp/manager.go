@@ -172,7 +172,7 @@ func (m *manager) restore() error {
 	}
 	return nil
 }
-func (m *manager) begin(ctx context.Context, owner, label, deviceName string) (pairing, error) {
+func (m *manager) begin(ctx context.Context, owner, label string) (pairing, error) {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -208,7 +208,7 @@ func (m *manager) begin(ctx context.Context, owner, label, deviceName string) (p
 	deadline := time.Now().Add(3 * time.Minute)
 	e.timer = time.AfterFunc(time.Until(deadline), func() { m.finish(e, "expired") })
 	m.mu.Unlock()
-	go m.pair(lifetime, e, deadline, deviceName)
+	go m.pair(lifetime, e, deadline)
 	waitCtx, stop := context.WithTimeout(ctx, 20*time.Second)
 	defer stop()
 	select {
@@ -224,9 +224,9 @@ func (m *manager) begin(ctx context.Context, owner, label, deviceName string) (p
 		return pairing{}, errProvider
 	}
 }
-func (m *manager) pair(ctx context.Context, e *entry, deadline time.Time, deviceName string) {
+func (m *manager) pair(ctx context.Context, e *entry, deadline time.Time) {
 	defer close(e.done)
-	err := e.device.Pair(ctx, deviceName, func(code string, ttl time.Duration) {
+	err := e.device.Pair(ctx, func(code string, ttl time.Duration) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if e.pair.Status != "pending" || code == "" || ttl <= 0 {

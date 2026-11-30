@@ -14,7 +14,7 @@ Pairing links a tool to MCPicnic. A separate grant controls which actions an ass
 
 The WhatsApp adapter keeps each account’s label and linked-device credentials so it can reconnect after a restart. You can unlink each account independently. If WhatsApp cannot confirm the unlink, remove the device under **Linked devices** on your phone. The pairing code is shown only to the signed-in owner and is drawn in the browser.
 
-Before scanning, the hosted pairing form previews the name WhatsApp will receive for the linked device. If you leave the email option selected, MCPicnic includes your verified sign-in email in that name, for example `MCPicnic (you@example.org)`. Clear the checkbox to send only `MCPicnic`. WhatsApp can display the name in **Linked devices**. MCPicnic does not save the email in the adapter’s connection record.
+MCPicnic sends WhatsApp the name `MCPicnic` when registering a linked device. The device name contains no sign-in email or account label.
 
 WhatsApp receives linked-device traffic when you pair. The library we use also sends WhatsApp a time-derived session identifier after a successful pairing. That notice contains no message text or search history. The [adapter documentation](adapters/whatsapp/README.md) describes this provider behavior.
 
