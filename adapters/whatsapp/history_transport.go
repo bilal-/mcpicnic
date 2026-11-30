@@ -35,6 +35,7 @@ type historyPeer interface {
 }
 
 type historyFlight struct {
+	feeds          []snapshotFeed
 	grant, purpose string
 	anchor         string
 	typ            waE2E.HistorySyncType
@@ -131,6 +132,9 @@ func (d *whatsappDevice) sendHistorySnapshot(ctx context.Context, grant, purpose
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	f := &historyFlight{grant: grant, purpose: purpose, anchor: anchor, typ: typ, accept: accept, failed: failed, ctx: lifetime, cancel: cancel, seen: make(map[string]bool)}
+	if purpose == "history-recent" || purpose == "history-details" {
+		f.feeds = d.explicitSnapshotFeeds(grant)
+	}
 	h.flights[id] = f
 	f.timer = time.AfterFunc(wait, func() { d.finishHistoryFlight(id, f) })
 	h.mu.Unlock()
@@ -168,7 +172,7 @@ func (d *whatsappDevice) observeHistory(ctx context.Context, event any) {
 		d.historical.mu.Lock()
 		// The library normally reconnects once immediately after pairing.
 		var until time.Time
-		if p := d.historical.pairOffers; p != nil && p.firstReconnect && len(p.byID) == 0 {
+		if p := d.historical.pairOffers; p != nil && p.firstReconnect && len(p.byID) == 0 && len(p.inlineIDs) == 0 {
 			until = p.until
 		}
 		d.clearHistoryLocked()
@@ -323,8 +327,8 @@ func (d *whatsappDevice) readHistoryNotification(ctx context.Context, flight *hi
 		return
 	}
 	flight.accept(blob)
-	if (flight.purpose == "history-recent" || flight.purpose == "history-details") && downloadCtx.Err() == nil {
-		d.acceptActiveFeedSections(flight.grant, blob)
+	if len(flight.feeds) > 0 && downloadCtx.Err() == nil {
+		d.acceptSnapshotFeedSections(flight.feeds, blob)
 	}
 }
 

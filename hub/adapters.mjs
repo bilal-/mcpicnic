@@ -161,6 +161,13 @@ function whatsappDirectoryNote(row) {
   ].filter(Boolean).join(' ');
 }
 
+const feedLists = new Map([
+  ['whatsapp_list_statuses', 'whatsapp_list_statuses'],
+  ['whatsapp_fetch_status_snapshot', 'whatsapp_list_statuses'],
+  ['whatsapp_list_calls', 'whatsapp_list_calls'],
+  ['whatsapp_fetch_call_snapshot', 'whatsapp_list_calls']
+]);
+
 export async function execute(env, grant, row, name, args, fetcher, access) {
   const mutating = row.operations.get(name).tool.annotations?.readOnlyHint === false;
   try {
@@ -184,6 +191,9 @@ export async function execute(env, grant, row, name, args, fetcher, access) {
           : 'temporarily_unavailable';
       return failure(code);
     }
+    // Only the hub can attach a recent-index page after checking both permissions.
+    if (row.app_id === 'whatsapp' && ['list_threads', 'whatsapp_list_history_chats'].includes(name) && value && Object.hasOwn(value, 'indexed_page'))
+      return failure('temporarily_unavailable');
     if (!matches(value, apps[row.app_id].operations[name].tool.outputSchema))
       return failure(mutating ? 'delivery_unknown' : 'temporarily_unavailable');
     if (row.app_id === 'whatsapp' && ['list_threads', 'search_messages', 'read_thread'].includes(name) && value.history_coverage === 'partial') {
@@ -194,6 +204,18 @@ export async function execute(env, grant, row, name, args, fetcher, access) {
         : ' Retrieving older texts requires the separate Retrieve WhatsApp history permission.';
       const historyNote = phoneHistory + ' ' + (name === 'list_threads' && !args.cursor ? note + ' ' + whatsappDirectoryNote(row) : note);
       return success({ ...value, history_note: historyNote });
+    }
+    const listTool = row.app_id === 'whatsapp' && feedLists.get(name);
+    if (listTool) {
+      const status = listTool === 'whatsapp_list_statuses';
+      const notes = {
+        not_requested: 'No historical snapshot request is active for this observation window.',
+        requested: 'MCPicnic requested a general WhatsApp history bundle. No matching snapshot has arrived yet. The cause is unknown. Check the existing observation with ' + listTool + '.',
+        received: 'A WhatsApp bundle arrived. It can omit ' + (status ? 'Status updates' : 'call records') + '.',
+        timed_out: 'The snapshot response window elapsed without a matching bundle. The cause is unknown. Repeating the fetch cannot establish that the account has no records.',
+        failed: 'MCPicnic could not complete the request or process a bundle. Earlier records remain unknown.'
+      };
+      return success({ ...value, snapshot_note: notes[value.snapshot_state] + ' The items are the available observations for this session. Historical coverage is partial.' });
     }
     if (['whatsapp_download_media', 'whatsapp_download_status_media'].includes(name) && value.data_base64) {
       const kind = value.mime_type.split('/')[0];

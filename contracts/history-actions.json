@@ -1,7 +1,7 @@
 {
   "whatsapp_list_history_chats": {
     "title": "Find chats in WhatsApp phone history",
-    "description": "Ask the linked phone for recent conversations, including ones that predate pairing. Pending means MCPicnic is waiting for usable history. After a timeout, try a known chat with a recent message or use the authorized group directory. Coverage is partial and temporary.",
+    "description": "Ask the linked phone for recent conversations, including ones that predate pairing. The phone can leave this request unanswered. With recent-message access, indexed_page lists already-known chats separately when the first history page is empty. After a timeout, try a known chat with a recent message or use the authorized group directory. Coverage is partial and temporary.",
     "capabilities": {
       "whatsapp.history_read": "Retrieve WhatsApp history"
     },
@@ -41,6 +41,7 @@
             "failed"
           ]
         },
+        "indexed_page": { "$ref": "tools.schema.json#/$defs/IndexedChatPage" },
         "threads": {
           "type": "array",
           "items": {

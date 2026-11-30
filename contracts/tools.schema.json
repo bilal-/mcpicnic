@@ -50,13 +50,24 @@
         "cursor": { "$ref": "#/$defs/Id" }
       }
     },
+    "ThreadList": { "type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["conversation_id", "label"],
+      "properties": { "conversation_id": { "$ref": "#/$defs/Id" }, "label": { "type": "string" } }
+    } },
+    "IndexedChatPage": {
+      "type": "object", "additionalProperties": false, "required": ["threads", "note"],
+      "description": "An independent page from the recent message index when the first phone history page contains no chats.",
+      "properties": {
+        "threads": { "$ref": "#/$defs/ThreadList" },
+        "note": { "type": "string" },
+        "next_cursor": { "$ref": "#/$defs/Id", "description": "Continue the recent index with list_threads." }
+      }
+    },
     "list_threads_output": {
       "type": "object", "additionalProperties": false, "required": ["threads", "history_coverage"],
       "properties": {
-        "threads": { "type": "array", "items": {
-          "type": "object", "additionalProperties": false, "required": ["conversation_id", "label"],
-          "properties": { "conversation_id": { "$ref": "#/$defs/Id" }, "label": { "type": "string" } }
-        } },
+        "threads": { "$ref": "#/$defs/ThreadList" },
+        "indexed_page": { "$ref": "#/$defs/IndexedChatPage" },
         "history_coverage": { "enum": ["complete", "partial", "unknown"] },
         "history_note": { "type": "string", "minLength": 1 },
         "next_cursor": { "$ref": "#/$defs/Id" }

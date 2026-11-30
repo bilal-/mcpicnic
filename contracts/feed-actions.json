@@ -74,6 +74,7 @@
         "coverage": {
           "const": "partial"
         },
+        "snapshot_note": { "type": "string" },
         "snapshot_state": {
           "enum": [
             "not_requested",
@@ -241,6 +242,7 @@
         "coverage": {
           "const": "partial"
         },
+        "snapshot_note": { "type": "string" },
         "snapshot_state": {
           "enum": [
             "not_requested",
@@ -434,6 +436,7 @@
         "coverage": {
           "const": "partial"
         },
+        "snapshot_note": { "type": "string" },
         "snapshot_state": {
           "enum": [
             "not_requested",
@@ -530,6 +533,7 @@
         "coverage": {
           "const": "partial"
         },
+        "snapshot_note": { "type": "string" },
         "snapshot_state": {
           "enum": [
             "not_requested",

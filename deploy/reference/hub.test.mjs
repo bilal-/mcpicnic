@@ -1007,3 +1007,72 @@ test('targeted rich and detail requests negotiate wait and discard a result when
     assert.equal(JSON.parse((await read()).content[0].text).code,'access_denied');
   }
 });
+
+test('empty first phone chat page offers the same account’s independently authorized recent index', async (t) => {
+  const indexed = [{ conversation_id: 'group', label: 'Indexed group' }];
+  let state = 'pending';
+  const s = await setup(t, (name) => {
+    if (name === 'whatsapp_list_history_chats')
+      return Response.json({threads: [], sync_state: state, history_coverage: 'partial'});
+    if (name === 'list_threads')
+      return Response.json({threads: indexed, next_cursor: 'recent.page', history_coverage: 'partial'});
+  });
+  const grant = await s.grant(await s.register(), alice, [
+    s.pick('a1', 'messaging.read', 'whatsapp.history_read'), s.pick('a2', 'whatsapp.history_read')
+  ]);
+  const call = async (name, args) => (await (await s.rpc(grant.access_token, 'tools/call', {
+    name, arguments: {connection_id: 'a1', limit: 3, ...args}
+  })).json()).result.structuredContent;
+  for (state of ['pending', 'timed_out', 'failed', 'received']) {
+    for (const [name, args] of [['whatsapp_list_history_chats', {}], ['list_threads', {cursor:'phone:'}]]) {
+      const page = await call(name, args);
+      assert.deepEqual(page.threads, []);
+      assert.deepEqual(page.indexed_page.threads, indexed);
+      assert.equal(page.indexed_page.next_cursor, 'recent.page');
+      assert.equal(page.next_cursor, undefined);
+      assert.match(page.indexed_page.note, /full chat list is unknown/);
+      assert.equal(s.calls.at(-1).args.limit, 3);
+      assert.equal(s.calls.at(-1).args.cursor, undefined);
+    }
+  }
+  const count = s.calls.length;
+  assert.equal((await call('whatsapp_list_history_chats', {connection_id:'a2'})).indexed_page, undefined);
+  assert.equal((await call('list_threads', {cursor:'phone:signed.page'})).indexed_page, undefined);
+  assert.deepEqual(s.calls.slice(count).map(c => c.name), ['whatsapp_list_history_chats','whatsapp_list_history_chats']);
+});
+
+test('Status and call tools explain snapshot outcomes independently of observed items', async t => {
+  let state;
+  const s = await setup(t, () => Response.json({items: [], snapshot_state: state, coverage:'partial'}));
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...apps.whatsapp.capabilities.map(cap => cap.id))]);
+  for (const [name, listTool] of [['whatsapp_fetch_status_snapshot','whatsapp_list_statuses'], ['whatsapp_fetch_call_snapshot','whatsapp_list_calls']]) {
+    for (const [snapshot, note] of Object.entries({
+      not_requested: /No historical snapshot request/, requested: new RegExp(listTool),
+      received: /bundle arrived/, timed_out: /window elapsed/, failed: /could not complete/
+    })) {
+      state = snapshot;
+      const result = (await (await s.rpc(grant.access_token, 'tools/call', {name, arguments:{connection_id:'a1'}})).json()).result;
+      assert.deepEqual(result.structuredContent.items, []);
+      assert.equal(result.structuredContent.snapshot_state, state);
+      assert.match(result.structuredContent.snapshot_note, note);
+    }
+  }
+});
+
+test('indexed chat supplement is discarded when recent-message access changes during the read', async t => {
+  const s = await setup(t, async name => {
+    if (name === 'whatsapp_list_history_chats')
+      return Response.json({threads: [], sync_state: 'pending', history_coverage: 'partial'});
+    if (name === 'list_threads') {
+      await s.db.prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?')
+        .bind(JSON.stringify(['whatsapp.history_read']), 'a1').run();
+      return Response.json({threads: [{conversation_id:'private',label:'Fixture'}], history_coverage:'partial'});
+    }
+  });
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1','messaging.read','whatsapp.history_read')]);
+  const reply = (await (await s.rpc(grant.access_token,'tools/call',{
+    name:'whatsapp_list_history_chats', arguments:{connection_id:'a1'}
+  })).json()).result;
+  assert.equal(reply.structuredContent, undefined);
+  assert.equal(JSON.parse(reply.content[0].text).code, 'access_denied');
+});

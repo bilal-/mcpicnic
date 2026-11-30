@@ -23,7 +23,20 @@ Use a connected personal WhatsApp account. Reauthorize the assistant to choose t
 
 ## Limits and evidence
 
+The November 30 pilot retest used Claude with a read-only WhatsApp grant. The following outcomes are from that account.
+
+| Live check | Outcome |
+| --- | --- |
+| Known group | Older messages, unread state, reactions and attachments were visible. One image downloaded successfully. |
+| Account-wide chat list | The phone history page remained empty while the known group was readable. |
+| Earlier calls and Status | The requests remained pending or timed out. No historical call record or Status item was verified. |
+| Community roster, join requests and group invite link | WhatsApp refused each lookup. The response did not identify the account’s role. |
+| Poll tally, delivery/read receipts and online presence | No matching live example was available. |
+
+
 The ordinary chat list, message search and thread read can also return phone history when that account grants both message reading and phone history. Their inputs stay the same. For an older conversation, a client can pass `cursor: "phone:"` to any of these three tools to go directly to the phone, even if it has cached an earlier tool list. Otherwise it gets indexed results first, followed by available phone results. Follow `next_cursor` for more. A pending, timed-out or failed phone request is reported in `history_note`. An empty partial snapshot cannot establish that there are no earlier messages.
+
+An empty first phone chat page can include a separate `indexed_page` when the same account also grants message reading. Its entries and cursor come from the recent index. Use its cursor with `list_threads`. Only the top-level threads and cursor on that phone page refer to historical results. The first index page includes the self-chat even if it has no indexed messages. Neither list establishes how many chats exist on the account.
 
 If an account-wide request times out, an authorized `read_thread` using `cursor: "phone:"` can request up to 50 earlier messages in one conversation using a known native message as a starting point. A recently indexed ordinary text can supply that starting point even if the account-wide snapshot has never arrived. An assistant with group-directory access can also use `list_threads` with `cursor: "groups:"` to get current memberships. Group names are available independently of message history. A request can time out after 90 seconds and still receive a matching late reply within its original ten-minute history session. A correlated reply that cannot be downloaded or decoded reports a failure. The history page can also report whether the lookup targeted one chat or the account and whether WhatsApp’s server acknowledged submission. Only a received snapshot establishes that history came back. A first-page chat read waits up to nine seconds for a pending chat-specific reply. If it arrives in that window, the same tool call returns the earlier texts. A slower reply remains eligible during the session.
 
@@ -31,7 +44,7 @@ If an account-wide request times out, an authorized `read_thread` using `cursor:
 
 * A group or community directory lists memberships. The complete account chat list, Status archive and call history still depend on what the linked phone supplies. A returned snapshot can omit a section.
 * For older attachments or polls, select a known chat, request its historical items, and then list its items. For historical settings, pins or recipient receipts, ask for details in that chat. With an eligible starting message, these operations can request an earlier page of up to 50 messages in just that conversation. An empty result does not confirm that WhatsApp has no such item. For details about one chat or message, a received snapshot includes `target_observed`: false means its available metadata contained no matching evidence.
-* Status and call snapshots accept a matching late reply in their existing ten-minute session. Polling that session does not continually send a new request. A call-log update received during an authorized watch can also supply a call record.
+* Status and call history use a general recent-conversations request. WhatsApp can leave it unanswered or return a bundle without either section. The tools return a `snapshot_note` explaining the state alongside the available observations. Status and call snapshots accept a matching late reply in their existing ten-minute session. Polling that session does not continually send a new request. A call-log update received during an authorized watch can also supply a call record.
 * For a community roster, start with an ID returned by the community directory. For a group invite or join requests, use an ID returned by the group directory. `access_denied` can indicate an MCPicnic grant or handle issue. `provider_forbidden` means the upstream account or operation was refused. The error alone cannot establish a member’s administrative role.
 * A submitted presence change records dispatch to WhatsApp. Delivery, a read receipt, an observed presence change and a phone snapshot each require their own evidence.
 

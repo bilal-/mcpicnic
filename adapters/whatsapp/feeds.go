@@ -81,13 +81,14 @@ type feedPage struct {
 }
 type feedScope struct{ grant, op string }
 type feedSession struct {
-	opened  map[string]time.Time
-	until   time.Time
-	started time.Time
-	attempt time.Time
-	state   string
-	items   map[string]feedItem
-	removed map[string]bool
+	historyToken *byte // Allocated only by an explicit account snapshot request.
+	opened       map[string]time.Time
+	until        time.Time
+	started      time.Time
+	attempt      time.Time
+	state        string
+	items        map[string]feedItem
+	removed      map[string]bool
 }
 type deviceFeed struct {
 	bundles  map[string]*statusBundle
@@ -397,6 +398,9 @@ func (d *whatsappDevice) readFeed(ctx context.Context, k feedScope, fetchSnapsho
 	}
 	if s.state == "requested" && now.Sub(s.attempt) >= historyResponseWindow {
 		s.state = "timed_out"
+	}
+	if fetchSnapshot && s.historyToken == nil {
+		s.historyToken = new(byte)
 	}
 	request := fetchSnapshot && s.attempt.IsZero() && s.state != "received"
 	if request {

@@ -464,7 +464,7 @@
       "id": "direct_chats",
       "label": "Direct chats",
       "support": "partial",
-      "detail": "Lists observed chats and can request older direct and group conversations from the phone. A phone snapshot can be incomplete.",
+      "detail": "Lists chats from the recent message index. An account-wide phone history request can yield no chats even when earlier messages in a known group are readable. Full account enumeration is unverified.",
       "operations": [
         "list_threads",
         "whatsapp_list_history_chats"
@@ -558,7 +558,7 @@
       "id": "status_updates",
       "label": "WhatsApp Status updates",
       "support": "partial",
-      "detail": "Read delivered and unexpired Status text, authors, and available media; publish text or media to the configured audience. Requests a phone snapshot, but a complete feed is not guaranteed.",
+      "detail": "Read delivered and unexpired Status text, authors, and available media; publish text or media to the configured audience. A general history request may time out or omit all Status records.",
       "operations": [
         "whatsapp_list_statuses",
         "whatsapp_fetch_status_snapshot",
@@ -723,7 +723,7 @@
       "id": "calls",
       "label": "Voice and video calls",
       "support": "partial",
-      "detail": "Read available call log records and observe incoming call events. Decline a currently ringing call. The linked-device library has no calling media engine for starting, answering or carrying audio/video.",
+      "detail": "Observe incoming call events. Earlier call records depend on a WhatsApp history bundle and may remain unavailable. Decline a currently ringing call. The linked-device library has no calling media engine for starting, answering or carrying audio/video.",
       "operations": [
         "whatsapp_list_calls",
         "whatsapp_fetch_call_snapshot",

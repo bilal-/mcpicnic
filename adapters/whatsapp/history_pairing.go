@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -16,6 +17,7 @@ type pairingHistoryOffers struct {
 	ctx            context.Context
 	cancel         context.CancelFunc
 	timer          *time.Timer
+	inlineIDs      map[string]bool
 	byID           map[string]*waE2E.HistorySyncNotification
 }
 
@@ -29,7 +31,7 @@ func (d *whatsappDevice) stopPairOffersLocked() {
 func (d *whatsappDevice) beginPairOffersLocked(until time.Time, reconnect bool) {
 	d.stopPairOffersLocked()
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &pairingHistoryOffers{until: until, firstReconnect: reconnect, ctx: ctx, cancel: cancel, byID: make(map[string]*waE2E.HistorySyncNotification)}
+	p := &pairingHistoryOffers{until: until, firstReconnect: reconnect, ctx: ctx, cancel: cancel, inlineIDs: make(map[string]bool), byID: make(map[string]*waE2E.HistorySyncNotification)}
 	d.historical.pairOffers = p
 	p.timer = time.AfterFunc(until.Sub(d.archive.now()), func() {
 		d.historical.mu.Lock()
@@ -51,23 +53,82 @@ func (d *whatsappDevice) rememberPairOffer(id string, n *waE2E.HistorySyncNotifi
 	default:
 		return false
 	}
-	// Inline payloads already contain history and are never staged. On-demand
-	// bundles are handled exclusively by the correlated peer-request path.
-	if n.InitialHistBootstrapInlinePayload != nil || n.GetFileLength() > maxCompressedHistory || !validDirectPath(n.GetDirectPath()) ||
-		len(n.GetMediaKey()) != 32 || len(n.GetFileSHA256()) != 32 || len(n.GetFileEncSHA256()) != 32 || n.GetFullHistorySyncOnDemandRequestMetadata() != nil || n.GetPeerDataRequestSessionID() != "" {
-		return true
+	// On-demand replies must correlate with an outbound request, not pairing.
+	if n.GetFullHistorySyncOnDemandRequestMetadata() != nil || n.GetPeerDataRequestSessionID() != "" {
+		return false
 	}
 	h := &d.historical
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p := h.pairOffers
-	if p == nil || !d.archive.now().Before(p.until) || len(p.byID) >= 3 || p.byID[id] != nil {
+	if p == nil || h.flights[n.GetOriginalMessageID()] != nil || !d.archive.now().Before(p.until) || len(n.GetInitialHistBootstrapInlinePayload()) > maxCompressedHistory || n.GetFileLength() > maxCompressedHistory {
+		return true
+	}
+	if n.InitialHistBootstrapInlinePayload != nil {
+		d.consumeInlinePairOfferLocked(p, id, n)
+		return true
+	}
+	if !validDirectPath(n.GetDirectPath()) || len(n.GetMediaKey()) != 32 || len(n.GetFileSHA256()) != 32 || len(n.GetFileEncSHA256()) != 32 || len(p.byID) >= 3 || p.byID[id] != nil {
 		return true
 	}
 	// Retain only fields required to decrypt and authenticate the referenced media.
 	p.byID[id] = &waE2E.HistorySyncNotification{SyncType: n.GetSyncType().Enum(), DirectPath: proto.String(n.GetDirectPath()), FileLength: proto.Uint64(n.GetFileLength()),
 		MediaKey: append([]byte(nil), n.GetMediaKey()...), FileSHA256: append([]byte(nil), n.GetFileSHA256()...), FileEncSHA256: append([]byte(nil), n.GetFileEncSHA256()...)}
+	for grant, s := range h.sessions {
+		if s.pairOpened != nil && d.archive.now().Before(s.expires) {
+			d.consumeOfferedHistoryLocked(grant, s)
+		}
+	}
 	return true
+}
+
+// Inline bytes are never queued or staged. Capture consenting sessions before
+// decoding, then recheck their identity, expiry and the pairing window.
+func (d *whatsappDevice) consumeInlinePairOfferLocked(p *pairingHistoryOffers, id string, n *waE2E.HistorySyncNotification) {
+	if len(n.GetInitialHistBootstrapInlinePayload()) == 0 || len(p.inlineIDs) >= 3 || p.inlineIDs[id] {
+		return
+	}
+	type recipient struct {
+		session *historySession
+		feeds   []snapshotFeed
+	}
+	var targets []recipient
+	for grant, s := range d.historical.sessions {
+		if s.pairOpened != nil && d.archive.now().Before(s.expires) {
+			targets = append(targets, recipient{s, d.explicitSnapshotFeeds(grant)})
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	select {
+	case historyDownloadSlots <- struct{}{}:
+		defer func() { <-historyDownloadSlots }()
+	default:
+		return
+	}
+	p.inlineIDs[id] = true
+	d.historical.mu.Unlock()
+	blob, err := decodeHistoryChunk(p.ctx, d.historyPeer(), n)
+	d.historical.mu.Lock()
+	if err != nil || blob.SyncType == nil || int32(blob.GetSyncType()) != int32(n.GetSyncType()) {
+		return
+	}
+	for _, target := range targets {
+		d.acceptPairHistoryLocked(p, target.session, target.feeds, blob)
+	}
+}
+
+func (d *whatsappDevice) acceptPairHistoryLocked(p *pairingHistoryOffers, s *historySession, feeds []snapshotFeed, blob *waHistorySync.HistorySync) {
+	now := d.archive.now()
+	if d.historical.pairOffers != p || d.historical.sessions[s.grant] != s || s.expired || !now.Before(s.expires) || !now.Before(p.until) {
+		return
+	}
+	d.mergeHistory(s, blob, "")
+	if !s.expired {
+		s.state = "received"
+		d.acceptSnapshotFeedSections(feeds, blob)
+	}
 }
 
 // Must be called under the history lock, from a newly authorized historical
@@ -97,6 +158,7 @@ func (d *whatsappDevice) consumeOfferedHistoryLocked(grant string, s *historySes
 		}
 		s.pairOpened[id] = true
 		s.offerJobs++
+		feeds := d.explicitSnapshotFeeds(grant)
 		go func() {
 			defer func() { <-historyDownloadQueue }()
 			ctx, cancel := context.WithTimeout(p.ctx, 20*time.Second)
@@ -110,12 +172,8 @@ func (d *whatsappDevice) consumeOfferedHistoryLocked(grant string, s *historySes
 				blob, err := decodeHistoryChunk(ctx, peer, n)
 				if err == nil && blob.SyncType != nil && int32(blob.GetSyncType()) == int32(n.GetSyncType()) {
 					h.mu.Lock()
-					now := d.archive.now()
-					if ctx.Err() == nil && h.pairOffers == p && h.sessions[grant] == s && now.Before(s.expires) && now.Before(p.until) {
-						d.mergeHistory(s, blob, "")
-						if !s.expired {
-							s.state = "received"
-						}
+					if ctx.Err() == nil {
+						d.acceptPairHistoryLocked(p, s, feeds, blob)
 					}
 					h.mu.Unlock()
 				}
@@ -125,6 +183,7 @@ func (d *whatsappDevice) consumeOfferedHistoryLocked(grant string, s *historySes
 			if s.offerJobs == 0 && s.phoneFailed && s.state == "pending" {
 				s.state = "failed"
 				s.retryAfter = d.archive.now().Add(15 * time.Second)
+				s.wakeReaders()
 			}
 			h.mu.Unlock()
 

@@ -11,7 +11,7 @@ Connect an app account once. Choose which assistants can use it and what each on
 
 The hosted pilot accepts invited Google accounts. Open [Your connections](https://mcpicnic.com/connections), link WhatsApp from your phone, then add `https://mcpicnic.com/mcp` as a custom connector in Claude. Approve the accounts and actions you want to share. The [tester guide](https://mcpicnic.com/guide) walks through your first self-chat test and revocation.
 
-You can link multiple WhatsApp numbers and choose a different set of actions for each assistant and account. The WhatsApp adapter can request phone history, search messages, open community subgroups, handle supported attachments, reply, react, manage groups and channels, work with polls, and observe or publish Status. Historical coverage depends on what the linked phone supplies. Start with a read-only search for a phrase sent before pairing. See the [WhatsApp feature guide and test cases](contracts/whatsapp.md) and [privacy and retention](PRIVACY.md).
+You can link multiple WhatsApp numbers and choose a different set of actions for each assistant and account. The WhatsApp adapter can request phone history, search messages, open community subgroups, handle supported attachments, reply, react, manage groups and channels, work with polls, and observe or publish Status. The full chat list, earlier call records and Status history can remain unavailable even when earlier messages and attachments open in a known chat. Start with a read-only search for a phrase sent before pairing. See the [WhatsApp feature guide and test cases](contracts/whatsapp.md) and [privacy and retention](PRIVACY.md).
 
 ## Self-host
 

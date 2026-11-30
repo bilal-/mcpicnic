@@ -135,13 +135,37 @@ func (d *whatsappDevice) readOfferedStatus(ctx context.Context, k feedScope, s *
 	d.ingestFeedSnapshot(k, s, data, bundle)
 }
 
-func (d *whatsappDevice) acceptActiveFeedSections(grant string, blob *waHistorySync.HistorySync) {
+// A mixed history envelope may contribute only to a separate explicit
+// historical-feed request in the same grant and watch period.
+type snapshotFeed struct {
+	scope feedScope
+	token *byte
+}
+
+func (d *whatsappDevice) explicitSnapshotFeeds(grant string) []snapshotFeed {
+	d.feed.mu.Lock()
+	defer d.feed.mu.Unlock()
+	var out []snapshotFeed
 	for _, op := range []string{feedStatuses, feedCalls} {
 		k := feedScope{grant, op}
+		if s := d.feed.sessions[k]; s != nil && s.historyToken != nil && d.archive.now().Before(s.until) {
+			out = append(out, snapshotFeed{k, s.historyToken})
+		}
+	}
+	return out
+}
+
+func (d *whatsappDevice) acceptSnapshotFeedSections(feeds []snapshotFeed, blob *waHistorySync.HistorySync) {
+	for _, target := range feeds {
+		k := target.scope
+		if k.op == feedStatuses && len(blob.GetStatusV3Messages()) == 0 || k.op == feedCalls && len(blob.GetCallLogRecords()) == 0 {
+			continue
+		}
 		d.feed.mu.Lock()
 		s := d.feed.sessions[k]
+		active := s != nil && s.historyToken == target.token
 		d.feed.mu.Unlock()
-		if s != nil {
+		if active {
 			d.ingestFeedSnapshot(k, s, blob)
 		}
 	}
