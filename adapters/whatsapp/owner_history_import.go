@@ -16,8 +16,9 @@ import (
 // Protected/deleted identifiers are opaque and live only for this one pairing
 // window. Chunks can arrive out of order.
 type ownerHistoryBlocks struct {
-	chats, messages map[string]bool
-	direct, all     bool
+	chats, messages             map[string]bool
+	direct, all                 bool
+	unresolvedPN, unresolvedLID bool
 }
 
 func (b *ownerHistoryBlocks) block(key string, chat bool) {
@@ -35,8 +36,35 @@ func (b *ownerHistoryBlocks) block(key string, chat bool) {
 		b.messages[key] = true
 	}
 }
+
+// Compressed inline data stays in the provider's event until admitted. At
+// most two such payloads are retained by workers process-wide, including
+// any currently decoding. Locators use the existing bounded metadata queue.
+var ownerInlineSlots = make(chan struct{}, 2)
+
+type ownerImportTurn struct {
+	admitted chan struct{}
+	done     chan struct{}
+}
+
+func waitOwnerTurn(ctx context.Context, prior chan struct{}) bool {
+	if prior == nil {
+		return ctx.Err() == nil
+	}
+	select {
+	case <-prior:
+		return ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// Register each ID and its predecessor under the history lock. Under
+// pressure the provider callback itself waits for capacity, without keeping
+// the lock, cloning payloads or creating a goroutine for each waiting event.
+// Jobs within a pairing download and commit in notification order.
 func (d *whatsappDevice) scheduleOwnerPairOfferLocked(p *pairingHistoryOffers, id string, n *waE2E.HistorySyncNotification) {
-	if !d.ownerImportEnabled() || n.GetOriginalMessageID() != "" || len(p.ownerSeen) >= 64 || p.ownerSeen[id] {
+	if d.ownerClosing || !d.ownerImportEnabled() || len(p.ownerSeen) >= 64 || p.ownerSeen[id] {
 		return
 	}
 	peer := d.historyPeer()
@@ -44,47 +72,69 @@ func (d *whatsappDevice) scheduleOwnerPairOfferLocked(p *pairingHistoryOffers, i
 	if !inline && (peer == nil || !validDirectPath(n.GetDirectPath()) || len(n.GetMediaKey()) != 32 || len(n.GetFileSHA256()) != 32 || len(n.GetFileEncSHA256()) != 32) {
 		return
 	}
-	// Keep at most two compressed inline offers process-wide. Larger batches of
-	// download locators can safely wait on the existing bounded work queue.
-	slot := historyDownloadQueue
-	if inline {
-		slot = historyDownloadSlots
-	}
-	select {
-	case slot <- struct{}{}:
-	default:
-		return
-	}
 	if p.ownerSeen == nil {
 		p.ownerSeen = make(map[string]bool)
 	}
 	p.ownerSeen[id] = true
-	go func() {
-		defer func() { <-slot }()
-		ctx, cancel := context.WithTimeout(p.ctx, 45*time.Second)
-		defer cancel()
-		if !inline {
-			select {
-			case historyDownloadSlots <- struct{}{}:
-				defer func() { <-historyDownloadSlots }()
-			case <-ctx.Done():
-				return
-			}
-		}
-		blob, err := decodeHistoryChunk(ctx, peer, n)
-		if err != nil && !inline && temporaryPairDownload(err) {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
-			}
-			blob, err = decodeHistoryChunk(ctx, peer, n)
-		}
-		if err != nil || blob.SyncType == nil || int32(blob.GetSyncType()) != int32(n.GetSyncType()) {
+	prior := p.ownerTail
+	turn := ownerImportTurn{admitted: make(chan struct{}), done: make(chan struct{})}
+	p.ownerTail = turn
+	// Close sets ownerClosing under the same lock before waiting for all
+	// registered callbacks and workers to release their account resources.
+	d.ownerWork.Add(1)
+	d.historical.mu.Unlock()
+	defer d.historical.mu.Lock()
+	defer close(turn.admitted)
+	budget := historyDownloadQueue
+	if inline {
+		budget = ownerInlineSlots
+	}
+	if waitOwnerTurn(p.ctx, prior.admitted) {
+		select {
+		case budget <- struct{}{}:
+			go func() {
+				defer d.ownerWork.Done()
+				defer close(turn.done)
+				defer func() { <-budget }()
+				if waitOwnerTurn(p.ctx, prior.done) {
+					d.processOwnerPairOffer(p, peer, n, inline)
+				}
+			}()
 			return
+		case <-p.ctx.Done():
 		}
-		_ = d.importOwnerChunk(ctx, p, blob)
-	}()
+	}
+	close(turn.done)
+	d.ownerWork.Done()
+}
+
+func (d *whatsappDevice) processOwnerPairOffer(p *pairingHistoryOffers, peer historyPeer, n *waE2E.HistorySyncNotification, inline bool) {
+	select {
+	case historyDownloadSlots <- struct{}{}:
+		defer func() { <-historyDownloadSlots }()
+	case <-p.ctx.Done():
+		return
+	}
+	// The network timeout starts once this job owns a decoder. Time spent
+	// queued is bounded by the pairing window, without expiring burst items.
+	ctx, cancel := context.WithTimeout(p.ctx, 45*time.Second)
+	defer cancel()
+	if ctx.Err() != nil {
+		return
+	}
+	blob, err := decodeHistoryChunk(ctx, peer, n)
+	if err != nil && !inline && temporaryPairDownload(err) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+		blob, err = decodeHistoryChunk(ctx, peer, n)
+	}
+	if err != nil || blob.SyncType == nil || int32(blob.GetSyncType()) != int32(n.GetSyncType()) {
+		return
+	}
+	_ = d.importOwnerChunk(ctx, p, blob)
 }
 
 func (d *whatsappDevice) importOwnerChunk(ctx context.Context, p *pairingHistoryOffers, blob *waHistorySync.HistorySync) (err error) {
@@ -108,6 +158,9 @@ func (d *whatsappDevice) importOwnerChunk(ctx context.Context, p *pairingHistory
 	defer func() {
 		// If a known privacy/deletion signal could not commit, do not leave the
 		// previous readable version behind after a disconnect or failed chunk.
+		if writer.privacyChanged && err == nil {
+			err = d.archive.finishOwnerRedaction()
+		}
 		if err != nil && writer.privacyChanged {
 			_ = tx.Rollback()
 			if d.purgeOwnerHistoryLocked(context.Background()) != nil {
@@ -178,17 +231,15 @@ func (w *ownerHistoryWriter) conversation(c *waHistorySync.Conversation, j, alte
 		ambiguous = ambiguous || conflicts
 	}
 	if c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetIsParentGroup() || ambiguous || w.blocks.chats[id] || alt != "" && w.blocks.chats[alt] {
-		w.privacyChanged = true
-		w.blocks.block(id, true)
-		if alt != "" {
-			w.blocks.block(alt, true)
+		if err := w.markPrivacyChange(); err != nil {
+			return err
 		}
-		if direct && (alt == "" || ambiguous) {
+		if ambiguous {
 			w.blocks.direct = true
 			_, err := w.tx.ExecContext(w.ctx, "DELETE FROM owner_history WHERE direct=1")
 			return err
 		}
-		return deleteOwnerChat(w.ctx, w.tx, id, alt, direct)
+		return w.d.removeOwnerChat(w.ctx, w.tx, w.blocks, j, alt)
 	}
 	if direct && w.blocks.direct {
 		return nil
@@ -228,6 +279,9 @@ func (w *ownerHistoryWriter) conversation(c *waHistorySync.Conversation, j, alte
 	exists := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	if direct && alt == "" && priorPeer == "" && w.blocks.unresolvedOpposite(j) {
+		return nil
 	}
 	if !exists {
 		var count int
@@ -273,7 +327,9 @@ func (w *ownerHistoryWriter) conversation(c *waHistorySync.Conversation, j, alte
 			deleted = key.GetID()
 		}
 		if deleted != "" && len(deleted) <= 256 {
-			w.privacyChanged = true
+			if err := w.markPrivacyChange(); err != nil {
+				return err
+			}
 			token := a.ownerNativeToken(j, deleted)
 			w.blocks.block(token, false)
 			if _, err = w.tx.ExecContext(w.ctx, "DELETE FROM owner_history WHERE token=? AND kind IN ('anchor','text')", token); err != nil {

@@ -36,6 +36,8 @@ type device interface {
 }
 
 type whatsappDevice struct {
+	ownerWork          sync.WaitGroup
+	ownerClosing       bool // historical.mu
 	ownerHistoryPolicy atomic.Pointer[ownerHistoryPolicy]
 	ownerHistoryMu     sync.Mutex
 	historical         deviceHistory
@@ -162,7 +164,11 @@ func (d *whatsappDevice) Logout(ctx context.Context) error {
 	return d.client.Logout(ctx)
 }
 func (d *whatsappDevice) Close() {
-	d.clearHistory()
+	d.historical.mu.Lock()
+	d.ownerClosing = true
+	d.clearHistoryLocked()
+	d.historical.mu.Unlock()
+	d.ownerWork.Wait()
 	d.resetMessageActions()
 	d.feed.clear()
 	d.resetObserved()

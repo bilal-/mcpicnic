@@ -22,28 +22,58 @@ func temporaryPairDownload(err error) bool {
 // A new device can receive a download offer before its owner has granted
 // historical access. Store only three short-lived encrypted media locators.
 type pairingHistoryOffers struct {
-	ownerSeen      map[string]bool    // historical.mu
-	ownerBlocks    ownerHistoryBlocks // ownerHistoryMu
-	until          time.Time
-	firstReconnect bool
-	ctx            context.Context
-	cancel         context.CancelFunc
-	timer          *time.Timer
-	inlineIDs      map[string]bool
-	byID           map[string]*waE2E.HistorySyncNotification
+	requestedIDs     map[string]bool // Outbound requests made during this window, even after expiry.
+	requestedIDsFull bool
+	ownerTail        ownerImportTurn // historical.mu
+	grantCtx         context.Context
+	cancelGrant      context.CancelFunc
+	grantsClosed     bool
+	ownerSeen        map[string]bool    // historical.mu
+	ownerBlocks      ownerHistoryBlocks // ownerHistoryMu
+	until            time.Time
+	firstReconnect   bool
+	ctx              context.Context
+	cancel           context.CancelFunc
+	timer            *time.Timer
+	inlineIDs        map[string]bool
+	byID             map[string]*waE2E.HistorySyncNotification
+}
+
+// Preserve assistant request boundaries across flight cancellation and expiry.
+// Overflow conservatively excludes offers with any original message ID.
+func (p *pairingHistoryOffers) rememberRequest(id string) {
+	if p.requestedIDsFull {
+		return
+	}
+	if len(p.requestedIDs) >= 256 {
+		p.requestedIDsFull = true
+		return
+	}
+	if p.requestedIDs == nil {
+		p.requestedIDs = make(map[string]bool)
+	}
+	p.requestedIDs[id] = true
 }
 
 func (d *whatsappDevice) stopPairOffersLocked() {
 	if p := d.historical.pairOffers; p != nil {
+		p.cancelGrant()
 		p.cancel()
 		p.timer.Stop()
 		d.historical.pairOffers = nil
 	}
 }
 func (d *whatsappDevice) beginPairOffersLocked(until time.Time, reconnect bool) {
+	if d.ownerClosing {
+		return
+	}
 	d.stopPairOffersLocked()
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &pairingHistoryOffers{until: until, firstReconnect: reconnect, ctx: ctx, cancel: cancel, inlineIDs: make(map[string]bool), byID: make(map[string]*waE2E.HistorySyncNotification)}
+	grantCtx, cancelGrant := context.WithCancel(ctx)
+	p := &pairingHistoryOffers{grantCtx: grantCtx, cancelGrant: cancelGrant, until: until, firstReconnect: reconnect, ctx: ctx, cancel: cancel, inlineIDs: make(map[string]bool), byID: make(map[string]*waE2E.HistorySyncNotification)}
+	for id := range d.historical.flights {
+		p.rememberRequest(id)
+	}
 	d.historical.pairOffers = p
 	p.timer = time.AfterFunc(until.Sub(d.archive.now()), func() {
 		d.historical.mu.Lock()
@@ -53,11 +83,22 @@ func (d *whatsappDevice) beginPairOffersLocked(until time.Time, reconnect bool) 
 		}
 	})
 }
-func (d *whatsappDevice) invalidatePairOffers() {
+func (d *whatsappDevice) invalidatePairOffers() { d.invalidateGrantHistory(false) }
+func (d *whatsappDevice) invalidateGrantHistory(clearSessions bool) {
 	h := &d.historical
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	d.stopPairOffersLocked()
+	if p := h.pairOffers; p != nil && d.ownerImportEnabled() {
+		p.grantsClosed = true
+		p.cancelGrant()
+		clear(p.byID)
+		clear(p.inlineIDs)
+	} else {
+		d.stopPairOffersLocked()
+	}
+	if clearSessions {
+		d.clearHistorySessionsLocked()
+	}
 }
 func (d *whatsappDevice) rememberPairOffer(id string, n *waE2E.HistorySyncNotification) bool {
 	switch n.GetSyncType() {
@@ -73,12 +114,31 @@ func (d *whatsappDevice) rememberPairOffer(id string, n *waE2E.HistorySyncNotifi
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p := h.pairOffers
-	if p == nil || h.flights[n.GetOriginalMessageID()] != nil || !d.archive.now().Before(p.until) || len(n.GetInitialHistBootstrapInlinePayload()) > maxCompressedHistory || n.GetFileLength() > maxCompressedHistory {
+	original := n.GetOriginalMessageID()
+	if h.flights[original] != nil {
+		return false
+	}
+	if p == nil || (original != "" && (p.requestedIDsFull || p.requestedIDs[original])) || !d.archive.now().Before(p.until) || len(n.GetInitialHistBootstrapInlinePayload()) > maxCompressedHistory || n.GetFileLength() > maxCompressedHistory {
 		return true
 	}
+	firstReconnect := p.firstReconnect
+	var targets []inlinePairRecipient
+	if !p.grantsClosed && len(n.GetInitialHistBootstrapInlinePayload()) > 0 {
+		for grant, s := range h.sessions {
+			if s.pairOpened != nil && d.archive.now().Before(s.expires) {
+				targets = append(targets, inlinePairRecipient{s, d.explicitSnapshotFeeds(grant)})
+			}
+		}
+	}
 	d.scheduleOwnerPairOfferLocked(p, id, n)
+	if h.pairOffers != p || p.firstReconnect != firstReconnect || p.ctx.Err() != nil || !d.archive.now().Before(p.until) {
+		return true
+	}
+	if p.grantsClosed {
+		return true
+	}
 	if n.InitialHistBootstrapInlinePayload != nil {
-		d.consumeInlinePairOfferLocked(p, id, n)
+		d.consumeInlinePairOfferLocked(p, id, n, targets)
 		return true
 	}
 	if !validDirectPath(n.GetDirectPath()) || len(n.GetMediaKey()) != 32 || len(n.GetFileSHA256()) != 32 || len(n.GetFileEncSHA256()) != 32 || len(p.byID) >= 3 || p.byID[id] != nil {
@@ -95,21 +155,16 @@ func (d *whatsappDevice) rememberPairOffer(id string, n *waE2E.HistorySyncNotifi
 	return true
 }
 
-// Inline bytes are never queued or staged. Capture consenting sessions before
+// Grant-scoped inline bytes are never queued or staged. Use the sessions captured before
 // decoding, then recheck their identity, expiry and the pairing window.
-func (d *whatsappDevice) consumeInlinePairOfferLocked(p *pairingHistoryOffers, id string, n *waE2E.HistorySyncNotification) {
+type inlinePairRecipient struct {
+	session *historySession
+	feeds   []snapshotFeed
+}
+
+func (d *whatsappDevice) consumeInlinePairOfferLocked(p *pairingHistoryOffers, id string, n *waE2E.HistorySyncNotification, targets []inlinePairRecipient) {
 	if len(n.GetInitialHistBootstrapInlinePayload()) == 0 || len(p.inlineIDs) >= 3 || p.inlineIDs[id] {
 		return
-	}
-	type recipient struct {
-		session *historySession
-		feeds   []snapshotFeed
-	}
-	var targets []recipient
-	for grant, s := range d.historical.sessions {
-		if s.pairOpened != nil && d.archive.now().Before(s.expires) {
-			targets = append(targets, recipient{s, d.explicitSnapshotFeeds(grant)})
-		}
 	}
 	if len(targets) == 0 {
 		return
@@ -122,7 +177,7 @@ func (d *whatsappDevice) consumeInlinePairOfferLocked(p *pairingHistoryOffers, i
 	}
 	p.inlineIDs[id] = true
 	d.historical.mu.Unlock()
-	blob, err := decodeHistoryChunk(p.ctx, d.historyPeer(), n)
+	blob, err := decodeHistoryChunk(p.grantCtx, d.historyPeer(), n)
 	d.historical.mu.Lock()
 	if err != nil || blob.SyncType == nil || int32(blob.GetSyncType()) != int32(n.GetSyncType()) {
 		return
@@ -134,7 +189,7 @@ func (d *whatsappDevice) consumeInlinePairOfferLocked(p *pairingHistoryOffers, i
 
 func (d *whatsappDevice) acceptPairHistoryLocked(p *pairingHistoryOffers, s *historySession, feeds []snapshotFeed, blob *waHistorySync.HistorySync) {
 	now := d.archive.now()
-	if d.historical.pairOffers != p || d.historical.sessions[s.grant] != s || s.expired || !now.Before(s.expires) || !now.Before(p.until) {
+	if p.grantsClosed || d.historical.pairOffers != p || d.historical.sessions[s.grant] != s || s.expired || !now.Before(s.expires) || !now.Before(p.until) {
 		return
 	}
 	d.mergeHistory(s, blob, "", "")
@@ -150,7 +205,7 @@ func (d *whatsappDevice) acceptPairHistoryLocked(p *pairingHistoryOffers, s *his
 func (d *whatsappDevice) consumeOfferedHistoryLocked(grant string, s *historySession) {
 	h := &d.historical
 	p := h.pairOffers
-	if p == nil || !d.archive.now().Before(p.until) {
+	if p == nil || p.grantsClosed || !d.archive.now().Before(p.until) {
 		return
 	}
 	peer := d.historyPeer()
@@ -175,7 +230,7 @@ func (d *whatsappDevice) consumeOfferedHistoryLocked(grant string, s *historySes
 		feeds := d.explicitSnapshotFeeds(grant)
 		go func() {
 			defer func() { <-historyDownloadQueue }()
-			ctx, cancel := context.WithTimeout(p.ctx, 20*time.Second)
+			ctx, cancel := context.WithTimeout(p.grantCtx, 20*time.Second)
 			defer cancel()
 			select {
 			case historyDownloadSlots <- struct{}{}:

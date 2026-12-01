@@ -74,8 +74,7 @@ func (d *whatsappDevice) configureOwnerHistory(ctx context.Context, policy owner
 	if !policy.Catalogue {
 		return d.disableOwnerHistory(ctx)
 	}
-	d.ownerHistoryPolicy.Store(&policy)
-	return nil
+	return d.restoreOwnerHistory(ctx, policy)
 }
 
 func (m *manager) disableHistory(ctx context.Context, owner, id string) error {

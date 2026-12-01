@@ -81,7 +81,7 @@ In MCPicnic, an acknowledged direct-chat request that times out can use the othe
 
 ## Optional pairing history
 
-Before scanning a new QR, the account owner can save eligible chats that WhatsApp delivers during pairing. The default is off. Choosing the chat list saves names, chat identifiers and eligible message references for finding earlier messages. Searchable text is a separate choice of 7 or 30 days from the message timestamp. Each account can hold up to 1,000 imported chats for 30 days from import and up to 1,000 imported texts. WhatsApp chooses the chats and date range it transfers. Enabling this option for one account grants no assistant access.
+Before scanning a new QR, the account owner can save eligible chats that WhatsApp delivers during pairing. The default is off. Choosing the chat list saves names, chat identifiers and eligible message references for finding earlier messages. Searchable text is a separate choice of 7 or 30 days from the message timestamp. Each account can hold up to 1,000 imported chats for 30 days from import and up to 1,000 imported texts. WhatsApp chooses the chats and date range it transfers. Completed imports survive a restart. A restart during pairing can interrupt a transfer before it is saved. Enabling this option for one account grants no assistant access.
 
 An assistant with phone-history access on that account can list, search and read the eligible import after an adapter restart. In Claude, grant both ordinary message and phone-history access to use the usual chat/search tools. The owner can erase the pairing import and keep the account linked. Unlinking deletes the local account state. See [privacy and retention](../PRIVACY.md).
 

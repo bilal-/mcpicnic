@@ -136,6 +136,9 @@ func (d *whatsappDevice) sendHistorySnapshot(ctx context.Context, grant, purpose
 		f.feeds = d.explicitSnapshotFeeds(grant)
 	}
 	h.flights[id] = f
+	if p := h.pairOffers; p != nil {
+		p.rememberRequest(id)
+	}
 	f.timer = time.AfterFunc(wait, func() { d.finishHistoryFlight(id, f) })
 	h.mu.Unlock()
 	// SendPeerMessage uses the same destination and Peer flag. Supplying our
@@ -193,19 +196,43 @@ func (d *whatsappDevice) observeHistory(ctx context.Context, event any) {
 		d.historical.mu.Unlock()
 	case *events.LoggedOut:
 		d.clearHistory()
-		d.purgeOwnerHistory(ctx)
-	case *events.PrivacySettings, *events.Blocklist:
+		d.forgetOwnerScope(false)
+	case *events.PrivacySettings:
 		d.invalidatePairOffers()
-		d.purgeOwnerHistory(ctx)
+		// Audience, invitations and receipt choices are independent of the
+		// owner's existing local chat history. A signal with no known category
+		// identifies no applicable boundary and cannot be scoped safely.
+		if !(e.GroupAddChanged || e.LastSeenChanged || e.StatusChanged || e.ProfileChanged || e.ReadReceiptsChanged || e.OnlineChanged || e.CallAddChanged || e.MessagesChanged || e.DefenseChanged || e.StickersChanged) {
+			d.forgetOwnerScope(false)
+		}
+	case *events.Blocklist:
+		d.invalidatePairOffers()
+		d.observeOwnerBlocks(e)
 	case *events.AppState:
 		if e.SyncActionValue != nil && (e.GetChatLockSettings() != nil || e.GetLockChatAction() != nil) {
-			d.clearHistory()
-			d.purgeOwnerHistory(ctx)
+			d.invalidateGrantHistory(true)
+			action := e.GetLockChatAction()
+			if e.GetChatLockSettings() != nil || action == nil {
+				d.forgetOwnerScope(false)
+				return
+			}
+			if action.Locked != nil && !action.GetLocked() {
+				return
+			}
+			if len(e.Index) == 2 && e.Index[0] == "lock" {
+				if j, err := types.ParseJID(e.Index[1]); err == nil && j.User != "" && j == j.ToNonAD() && (directJID(j) || j.Server == types.GroupServer) {
+					d.forgetOwnerItem(j, "", true)
+					return
+				}
+			}
+			d.forgetOwnerScope(false)
 		}
 	case *events.GroupInfo:
 		if e.Ephemeral != nil || e.Delete != nil || len(e.Leave) > 0 {
 			d.invalidatePairOffers()
-			d.forgetOwnerItem(e.JID, "", true)
+			if e.Delete != nil || e.Ephemeral != nil && (e.Ephemeral.IsEphemeral || e.Ephemeral.DisappearingTimer > 0) || d.mightHaveLeftGroup(e.Leave) {
+				d.forgetOwnerItem(e.JID, "", true)
+			}
 		}
 	case *events.ClearChat:
 		d.invalidatePairOffers()
@@ -229,7 +256,9 @@ func (d *whatsappDevice) observeHistory(ctx context.Context, event any) {
 		}
 		if pm != nil && pm.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SETTING {
 			d.invalidatePairOffers()
-			d.forgetOwnerItem(e.Info.Chat, "", true)
+			if pm.EphemeralExpiration == nil || pm.GetEphemeralExpiration() > 0 {
+				d.forgetOwnerItem(e.Info.Chat, "", true)
+			}
 		} else if pm != nil && pm.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SYNC_RESPONSE && pm.GetEphemeralExpiration() != 0 && d.validPrimaryTimerSync(ctx, e, pm) {
 			d.invalidatePairOffers()
 			d.forgetOwnerItem(e.Info.Chat, "", true)

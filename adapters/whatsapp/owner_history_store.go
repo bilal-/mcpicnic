@@ -125,16 +125,6 @@ func (d *whatsappDevice) disableOwnerHistory(ctx context.Context) error {
 	d.clearHistory()
 	return err
 }
-func (d *whatsappDevice) purgeOwnerHistory(ctx context.Context) {
-	if !d.ownerImportEnabled() {
-		return
-	}
-	d.ownerHistoryMu.Lock()
-	defer d.ownerHistoryMu.Unlock()
-	if d.purgeOwnerHistoryLocked(ctx) != nil {
-		d.ownerHistoryPolicy.Store(nil)
-	}
-}
 
 // Caller reached this method through a current message+phone-history grant.
 // Expiry is applied on every query independently of the maintenance interval.
@@ -225,53 +215,4 @@ func (a *archive) ownerNativeToken(j types.JID, native string) string {
 		return a.mac("owner-direct-key", native)
 	}
 	return a.mac("owner-group-key", j.String(), native)
-}
-
-// A direct delete can arrive under the other address before any PN/LID map
-// exists. In that case discard direct rows conservatively.
-func deleteOwnerChat(ctx context.Context, tx *sql.Tx, id, alt string, direct bool) error {
-	var known bool
-	if direct && alt == "" {
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_history WHERE kind='chat' AND peer!='' AND (id=? OR peer=?))", id, id).Scan(&known); err != nil {
-			return err
-		}
-		if !known {
-			_, err := tx.ExecContext(ctx, "DELETE FROM owner_history WHERE direct=1")
-			return err
-		}
-	}
-	_, err := tx.ExecContext(ctx, `WITH targets AS MATERIALIZED (SELECT chat FROM owner_history WHERE kind='chat' AND (chat IN (?,?) OR (peer!='' AND peer IN (?,?)))) DELETE FROM owner_history WHERE chat IN (SELECT chat FROM targets)`, id, alt, id, alt)
-	return err
-}
-func (d *whatsappDevice) forgetOwnerItem(j types.JID, native string, wholeChat bool) {
-	if !d.ownerImportEnabled() || j.IsEmpty() {
-		return
-	}
-	d.ownerHistoryMu.Lock()
-	defer d.ownerHistoryMu.Unlock()
-	if !d.ownerImportEnabled() {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	j = d.chatJID(j)
-	tx, err := d.archive.db.BeginTx(ctx, nil)
-	if err == nil {
-		defer tx.Rollback()
-		if wholeChat {
-			err = deleteOwnerChat(ctx, tx, d.archive.threadID(j.String()), "", directJID(j))
-		} else {
-			_, err = tx.ExecContext(ctx, "DELETE FROM owner_history WHERE token=? AND kind IN ('anchor','text')", d.archive.ownerNativeToken(j, native))
-		}
-		if err == nil {
-			err = tx.Commit()
-		}
-	}
-	if err != nil {
-		if tx != nil {
-			_ = tx.Rollback()
-		}
-		_ = d.purgeOwnerHistoryLocked(context.Background())
-		d.ownerHistoryPolicy.Store(nil)
-	}
 }
