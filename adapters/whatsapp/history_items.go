@@ -72,7 +72,7 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 		return d.richHistoryResult(ctx, s, state, scope, in.historyWait)
 	}
 	if in.MessageID == "" {
-		anchor = s.chatHistoryAnchor(chat, "whatsapp_request_older_history", anchor)
+		anchor = s.chatHistoryAnchor(chat, in.directoryAltID, "whatsapp_request_older_history", anchor)
 	}
 	request := recentHistoryRequest()
 	typ := waE2E.HistorySyncType_RECENT_CONVERSATIONS_ON_DEMAND

@@ -2,12 +2,22 @@ package main
 
 import (
 	"context"
+	"errors"
+	"net"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"google.golang.org/protobuf/proto"
 )
+
+func temporaryPairDownload(err error) bool {
+	var network net.Error
+	var response whatsmeow.DownloadHTTPError
+	return (errors.As(err, &network) && network.Timeout()) ||
+		(errors.As(err, &response) && response.Response != nil && response.StatusCode >= 500 && response.StatusCode < 600)
+}
 
 // A new device can receive a download offer before its owner has granted
 // historical access. Store only three short-lived encrypted media locators.
@@ -145,10 +155,11 @@ func (d *whatsappDevice) consumeOfferedHistoryLocked(grant string, s *historySes
 		return
 	}
 	if s.pairOpened == nil {
-		s.pairOpened = make(map[string]bool)
+		s.pairOpened = make(map[string]time.Time)
 	}
 	for id, n := range p.byID {
-		if s.pairOpened[id] {
+		retryAfter, opened := s.pairOpened[id]
+		if opened && (retryAfter.IsZero() || d.archive.now().Before(retryAfter)) {
 			continue
 		}
 		select {
@@ -156,7 +167,7 @@ func (d *whatsappDevice) consumeOfferedHistoryLocked(grant string, s *historySes
 		default:
 			return
 		}
-		s.pairOpened[id] = true
+		s.pairOpened[id] = time.Time{}
 		s.offerJobs++
 		feeds := d.explicitSnapshotFeeds(grant)
 		go func() {
@@ -168,8 +179,10 @@ func (d *whatsappDevice) consumeOfferedHistoryLocked(grant string, s *historySes
 				defer func() { <-historyDownloadSlots }()
 			case <-ctx.Done():
 			}
-			if ctx.Err() == nil {
+			downloadErr := ctx.Err()
+			if downloadErr == nil {
 				blob, err := decodeHistoryChunk(ctx, peer, n)
+				downloadErr = err
 				if err == nil && blob.SyncType != nil && int32(blob.GetSyncType()) == int32(n.GetSyncType()) {
 					h.mu.Lock()
 					if ctx.Err() == nil {
@@ -179,6 +192,11 @@ func (d *whatsappDevice) consumeOfferedHistoryLocked(grant string, s *historySes
 				}
 			}
 			h.mu.Lock()
+			at := d.archive.now()
+			if !opened && h.pairOffers == p && h.sessions[grant] == s &&
+				!s.expired && at.Before(p.until) && at.Before(s.expires) && temporaryPairDownload(downloadErr) {
+				s.pairOpened[id] = at.Add(15 * time.Second)
+			}
 			s.offerJobs--
 			if s.offerJobs == 0 && s.phoneFailed && s.state == "pending" {
 				s.state = "failed"

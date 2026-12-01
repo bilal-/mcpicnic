@@ -23,12 +23,13 @@ type historicalText struct {
 }
 type historicalChat struct {
 	thread
-	jid types.JID
+	jid       types.JID
+	alternate string
 }
 type historySession struct {
 	readers                           chan struct{}
 	accountSend                       *historySendAttempt
-	pairOpened                        map[string]bool
+	pairOpened                        map[string]time.Time // Offer ID to retry time; zero marks an in-flight or finished download.
 	offerJobs                         int
 	phoneFailed                       bool
 	grant                             string
@@ -49,6 +50,7 @@ type historySession struct {
 	bytes                             int
 }
 type olderRequest struct {
+	alternateSent bool // A timed-out direct conversation may try its other verified address once.
 	send          *historySendAttempt
 	attempts      int
 	anchor, state string
@@ -71,11 +73,18 @@ type historyDiagnostics struct {
 	SendStatus   string `json:"send_status,omitempty"`
 }
 
+func (s *historySession) requestForChat(chat, alternate string) *olderRequest {
+	if r := s.older[chat]; r != nil {
+		return r
+	}
+	return s.older[alternate]
+}
+
 func (s *historySession) diagnostics(in opInput) historyDiagnostics {
 	if !in.historyStatus {
 		return historyDiagnostics{}
 	}
-	if request := s.older[in.Conversation]; request != nil && request.send != nil {
+	if request := s.requestForChat(in.Conversation, in.directoryAltID); request != nil && request.send != nil {
 		return historyDiagnostics{"chat", request.send.status}
 	}
 	if s.accountSend != nil {
@@ -214,13 +223,13 @@ func (d *whatsappDevice) historySessionLocked(grant string, now time.Time) (*his
 // Prioritize a chat-specific phone request when an indexed native key is already
 // known. Polling a thread waits for its active request; only the explicit older
 // operation opens another page once the current one has arrived.
-func (s *historySession) chatHistoryAnchor(chat, op string, indexed *types.MessageInfo) *types.MessageInfo {
+func (s *historySession) chatHistoryAnchor(chat, alternate, op string, indexed *types.MessageInfo) *types.MessageInfo {
 	if s.blockedChats[chat] {
 		return nil
 	}
 	var oldest *types.MessageInfo
 	for _, t := range s.texts {
-		if t.row.Conversation != chat {
+		if t.row.Conversation != chat && t.row.Conversation != alternate {
 			continue
 		}
 		if op == "whatsapp_read_history" {
@@ -270,16 +279,29 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 	var indexed *types.MessageInfo
 	targeted := op == "whatsapp_request_older_history" || op == "whatsapp_read_history"
 	if targeted && in.shareReadIDs {
-		limit := 1
-		if in.Cursor != "" {
-			limit = 0
-		}
-		refs, err := d.recentHistoryReferences(ctx, grant, &in, limit)
+		refs, err := d.recentHistoryReferences(ctx, grant, &in, 1)
 		if len(refs) > 0 {
 			indexed = &refs[0]
 		}
 		if err != nil {
 			return nil, unavailable
+		}
+	}
+	// Resolve addresses outside the history lock, using only sources this
+	// grant can currently read. Do not retain the device-store mapping.
+	var routeChat, routeAlternate types.JID
+	if targeted && in.historyProbe == "" {
+		h.mu.Lock()
+		if session := h.sessions[grant]; session != nil && d.archive.now().Before(session.expires) {
+			routeChat = session.chats[session.resolveChat(in.Conversation, in.directoryAltID)].jid
+		}
+		h.mu.Unlock()
+		if routeChat.IsEmpty() && indexed != nil {
+			routeChat = indexed.Chat
+		}
+		routeAlternate = d.historyRetryAddress(ctx, routeChat)
+		if !routeAlternate.IsEmpty() && in.directoryAltID == "" && d.archive.threadID(routeChat.String()) == in.Conversation {
+			in.directoryAltID = d.archive.threadID(routeAlternate.String())
 		}
 	}
 	now := d.archive.now()
@@ -295,6 +317,9 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 	}
 	originalChat := in.Conversation
 	in.Conversation = s.resolveChat(originalChat, in.directoryAltID)
+	if in.Conversation != originalChat && in.Conversation == in.directoryAltID {
+		in.directoryAltID = originalChat
+	}
 	// A clear or lock may have arrived under any verified form of the same
 	// conversation, including while its index reference was being looked up.
 	if targeted && (s.blockedChats[originalChat] || s.blockedChats[in.directoryAltID] || s.blockedChats[in.Conversation] ||
@@ -340,7 +365,7 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 		if in.historyProbe == "start" {
 			anchorOp = "whatsapp_request_older_history"
 		}
-		anchor = s.chatHistoryAnchor(in.Conversation, anchorOp, indexed)
+		anchor = s.chatHistoryAnchor(in.Conversation, in.directoryAltID, anchorOp, indexed)
 		if op == "whatsapp_read_history" && in.historyStatus {
 			if anchor != nil {
 				in.anchorStatus = "used"
@@ -371,7 +396,7 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 		if previous != nil && previous.anchor == anchor.ID {
 			attempts = previous.attempts
 		}
-		canStart := previous == nil || previous.state != "pending" && (previous.anchor != anchor.ID || (previous.state == "failed" || previous.state == "timed_out") && !now.Before(previous.until) && attempts < 3)
+		canStart := previous == nil || previous.state != "pending" && (previous.anchor != anchor.ID || (previous.state == "failed" || previous.state == "timed_out") && !now.Before(previous.until) && attempts < 3 && !previous.alternateSent)
 		if canStart {
 			if previous == nil && len(s.older) >= 16 {
 				defer h.mu.Unlock()
@@ -393,17 +418,30 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 				earlier = &olderRequest{anchor: anchor.ID}
 				s.older[chatID] = earlier
 			}
+			// The phone may know a 1:1 chat under only one of its PN/LID
+			// addresses. Preserve the native message key, direction and timestamp.
+			wireAnchor := *anchor
+			if earlier.state == "timed_out" && earlier.send != nil && earlier.send.status == "acknowledged" && earlier.anchor == anchor.ID {
+				if alternate := routeAlternate; routeChat == anchor.Chat && !alternate.IsEmpty() {
+					alternateID := d.archive.threadID(alternate.String())
+					if !s.blockedChats[alternateID] && (in.directoryAltID == "" || in.directoryAltID == alternateID) {
+						wireAnchor.Chat = alternate
+						in.directoryAltID = alternateID
+						earlier.alternateSent = true
+					}
+				}
+			}
 			earlier.state = "pending"
 			earlier.until = now.Add(historyResponseWindow)
 			earlier.attempts++
-			request = (&whatsmeow.Client{}).BuildHistorySyncRequest(anchor, 50)
+			request = (&whatsmeow.Client{}).BuildHistorySyncRequest(&wireAnchor, 50)
 			typ = waE2E.HistorySyncType_ON_DEMAND
 			purpose = "history-older:" + chatID
 		}
 	} else if in.historyProbe == "start" {
 		defer h.mu.Unlock()
 		return probeChatHistory(s, in, now), nil
-	} else if in.Cursor == "" && !(targeted && s.older[in.Conversation] != nil) && (newSession || (s.seq == 0 && s.state != "received") || retry) {
+	} else if in.Cursor == "" && !(targeted && s.requestForChat(in.Conversation, in.directoryAltID) != nil) && (newSession || (s.seq == 0 && s.state != "received") || retry) {
 		request = recentHistoryRequest()
 		typ = waE2E.HistorySyncType_RECENT_CONVERSATIONS_ON_DEMAND
 	} else if op == "whatsapp_request_older_history" && s.state != "pending" && s.older[in.Conversation] == nil {
@@ -533,9 +571,14 @@ func (d *whatsappDevice) waitHistoryChangeLocked(ctx context.Context, s *history
 }
 
 func (d *whatsappDevice) historyResult(s *historySession, grant, op string, in opInput) (any, error) {
-	in.Conversation = s.resolveChat(in.Conversation, in.directoryAltID)
+	if resolved := s.resolveChat(in.Conversation, in.directoryAltID); resolved != in.Conversation {
+		if resolved == in.directoryAltID {
+			in.directoryAltID = in.Conversation
+		}
+		in.Conversation = resolved
+	}
 	state := historyState{"partial", s.state}
-	if recent := s.older[in.Conversation]; recent != nil {
+	if recent := s.requestForChat(in.Conversation, in.directoryAltID); recent != nil {
 		if recent.state == "pending" && !d.archive.now().Before(recent.until) {
 			recent.state = "timed_out"
 			recent.until = d.archive.now().Add(15 * time.Second)
@@ -575,7 +618,7 @@ func (d *whatsappDevice) historyResult(s *historySession, grant, op string, in o
 	query := strings.ToLower(in.Query)
 	for _, t := range s.texts {
 		ms := t.info.Timestamp.UnixMilli()
-		if op == "whatsapp_read_history" && t.row.Conversation != in.Conversation {
+		if op == "whatsapp_read_history" && (s.blockedChats[in.Conversation] || s.blockedChats[in.directoryAltID] || (t.row.Conversation != in.Conversation && t.row.Conversation != in.directoryAltID)) {
 			continue
 		}
 		if op == "whatsapp_search_history" && !strings.Contains(strings.ToLower(t.row.Text), query) {
@@ -610,6 +653,7 @@ func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.His
 	if onlyChat != "" && (s.blockedChats[onlyChat] || s.blockedChats[verifiedAlternate]) {
 		return
 	}
+	pairs := snapshotPairs(blob)
 	for _, c := range blob.GetConversations() {
 		if s.expired {
 			return
@@ -618,21 +662,53 @@ func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.His
 		if err != nil || jid.Device != 0 || len(jid.User) > 128 || jid.User == "" || (!directJID(jid) && jid.Server != types.GroupServer) {
 			continue
 		}
+		alt := d.snapshotAlternate(pairs, c, jid)
+		_, hasMapping := pairs[jid]
 		jid = d.chatJID(jid)
 		id := d.archive.threadID(jid.String())
-		alt := historyConversationAlternate(c, jid)
 		altID := ""
 		if !alt.IsEmpty() {
 			altID = d.archive.threadID(alt.String())
 		}
-		if !matchesHistoryChat(onlyChat, verifiedAlternate, id, altID) || s.blockedChats[id] || (altID != "" && s.blockedChats[altID]) {
+		prior := s.chats[id]
+		protected := c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetIsParentGroup()
+		if !matchesHistoryChat(onlyChat, verifiedAlternate, id, altID) &&
+			!(protected && s.resolveChat(id, "") == s.resolveChat(onlyChat, verifiedAlternate)) {
+			continue
+		}
+		if hasMapping && altID == "" && (prior.alternate != "" || s.aliases[id] != "") ||
+			altID != "" && (s.conflictingHistoryPeer(id, altID) || s.conflictingHistoryPeer(altID, id)) {
+			// Existing content cannot safely be returned through a re-bound
+			// or ambiguous address in this short-lived session.
+			d.expireHistoryLocked(s.grant, s)
+			return
+		}
+		if s.blockedChats[id] || (altID != "" && s.blockedChats[altID]) {
+			// A new, verified association may tie a retained chat to a
+			// tombstone previously known only under its other address.
+			if altID != "" && s.blockedChats[altID] != s.blockedChats[id] {
+				if s.blockedChats[id] {
+					d.removeHistoricalChat(s, altID)
+				} else {
+					d.removeHistoricalChat(s, id)
+				}
+			}
 			continue
 		}
 		if !c.GetLocked() && c.EphemeralExpiration != nil && c.EphemeralSettingTimestamp != nil {
 			d.observeConversationTimer(context.Background(), c)
 		}
-		if c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetIsParentGroup() {
+		if protected {
 			d.removeHistoricalChat(s, id)
+			if altID != "" && altID != id {
+				d.removeHistoricalChat(s, altID)
+			}
+			if prev := s.aliases[id]; prev != "" && prev != id && prev != altID {
+				d.removeHistoricalChat(s, prev)
+			}
+			if prior.alternate != "" && prior.alternate != id && prior.alternate != altID {
+				d.removeHistoricalChat(s, prior.alternate)
+			}
 			continue
 		}
 		chat, ok := s.chats[id]
@@ -649,9 +725,14 @@ func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.His
 		if label == "" {
 			label = "Chat " + id[:6]
 		}
-		s.chats[id] = historicalChat{thread: thread{id, bounded(label, 192)}, jid: jid}
-		if alt := historyConversationAlternate(c, jid); !alt.IsEmpty() {
-			s.aliases[d.archive.threadID(alt.String())] = id
+		if altID != "" {
+			s.aliases[altID] = id
+			chat.alternate = altID
+		}
+		chat.thread, chat.jid = thread{id, bounded(label, 192)}, jid
+		s.chats[id] = chat
+		matchesMessage := func(raw string) bool {
+			return raw == "" || raw == c.GetID() || (!alt.IsEmpty() && raw == alt.String())
 		}
 		for _, entry := range c.GetMessages() {
 			w := entry.GetMessage()
@@ -659,12 +740,12 @@ func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.His
 			if w == nil || key == nil || len(key.GetID()) > 256 || key.GetID() == "" {
 				continue
 			}
-			if !matchesHistoryJID(c, key.GetRemoteJID()) {
+			if !matchesMessage(key.GetRemoteJID()) {
 				continue
 			}
 			pm := w.GetMessage().GetProtocolMessage()
 			if pm != nil && (pm.GetType() == waE2E.ProtocolMessage_REVOKE || pm.GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT) {
-				if matchesHistoryJID(c, pm.GetKey().GetRemoteJID()) {
+				if matchesMessage(pm.GetKey().GetRemoteJID()) {
 					d.removeHistoricalText(s, d.archive.messageID(jid.String(), pm.GetKey().GetID()))
 				}
 				continue

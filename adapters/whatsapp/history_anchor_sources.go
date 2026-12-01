@@ -92,3 +92,27 @@ func (d *whatsappDevice) observedHistoryReferences(grant string, in *opInput, li
 func matchesHistoryChat(requested, verifiedAlternate, native, providerAlternate string) bool {
 	return requested == "" || requested == native || requested == providerAlternate || verifiedAlternate == native
 }
+
+// Use only a reciprocal address binding confirmed by the linked-device store.
+// Self-chat, group addresses and ambiguous or stale contacts have no fallback.
+func (d *whatsappDevice) historyRetryAddress(ctx context.Context, chat types.JID) types.JID {
+	chat = chat.ToNonAD()
+	if d.directory == nil || !directJID(chat) || chat.User == "" {
+		return types.EmptyJID
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	other, err := d.knownAlternate(ctx, chat)
+	if err != nil || other.User == "" {
+		return types.EmptyJID
+	}
+	self := d.self.Load()
+	if self == nil || d.chatJID(chat) == self.jid || d.chatJID(other) == self.jid {
+		return types.EmptyJID
+	}
+	back, err := d.knownAlternate(ctx, other)
+	if err != nil || back != chat {
+		return types.EmptyJID
+	}
+	return other
+}
