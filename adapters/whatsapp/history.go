@@ -128,6 +128,7 @@ func probeChatHistory(s *historySession, in opInput, now time.Time) historyProbe
 }
 
 type historicalTexts struct {
+	Source       string `json:"history_source,omitempty"`
 	AnchorStatus string `json:"anchor_status,omitempty"`
 	historyState
 	historyDiagnostics
@@ -135,6 +136,7 @@ type historicalTexts struct {
 	Cursor   string    `json:"next_cursor,omitempty"`
 }
 type historicalThreads struct {
+	Source string `json:"history_source,omitempty"`
 	historyState
 	historyDiagnostics
 	Threads []thread `json:"threads"`
@@ -165,8 +167,11 @@ func (d *whatsappDevice) clearHistory() {
 	d.clearHistoryLocked()
 }
 func (d *whatsappDevice) clearHistoryLocked() {
-	h := &d.historical
 	d.stopPairOffersLocked()
+	d.clearHistorySessionsLocked()
+}
+func (d *whatsappDevice) clearHistorySessionsLocked() {
+	h := &d.historical
 	for _, s := range h.sessions {
 		s.wakeReaders()
 		s.timer.Stop()
@@ -264,6 +269,12 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 			}
 		}
 	}
+	if in.historyProbe == "" {
+		page, err := d.readOwnerHistory(ctx, grant, op, &in)
+		if err != nil || page != nil {
+			return page, err
+		}
+	}
 	if op == "whatsapp_request_history_items" {
 		return d.executeHistoricalItems(ctx, grant, in)
 	}
@@ -285,6 +296,15 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 		}
 		if err != nil {
 			return nil, unavailable
+		}
+	}
+	if targeted && d.ownerImportEnabled() {
+		saved, err := d.ownerHistoryAnchor(ctx, in)
+		if err != nil {
+			return nil, unavailable
+		}
+		if saved != nil && (indexed == nil || saved.Timestamp.Before(indexed.Timestamp)) {
+			indexed = saved
 		}
 	}
 	// Resolve addresses outside the history lock, using only sources this
@@ -858,6 +878,7 @@ func (d *whatsappDevice) removeHistoricalChat(s *historySession, id string) {
 	}
 }
 func (d *whatsappDevice) forgetHistoryChat(j types.JID) {
+	d.forgetOwnerItem(j, "", true)
 	h := &d.historical
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -886,6 +907,9 @@ func (d *whatsappDevice) forgetHistoryChat(j types.JID) {
 	}
 }
 func (d *whatsappDevice) forgetHistoryMessage(j types.JID, native string) {
+	if native != "" && len(native) <= 256 {
+		d.forgetOwnerItem(j, native, false)
+	}
 	h := &d.historical
 	h.mu.Lock()
 	defer h.mu.Unlock()

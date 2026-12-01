@@ -9,21 +9,24 @@ go test -race ./...
 go build -trimpath -o mcpicnic-whatsapp .
 ```
 
-Run a single service process with an absolute `MCPICNIC_STATE_DIR` on an encrypted volume, accessible only to its service user (mode 0700). The SQLite files contain private linked-device credentials. Encryption at rest depends on the host volume and backup configuration. Set `MCPICNIC_ADAPTER_TOKEN` to a private high-entropy bearer token of at least 32 bytes. The default address is `127.0.0.1:8788`; `MCPICNIC_LISTEN_ADDR` must specify a loopback IP. The service does not log requests, QR codes, or provider events, or download unsolicited history archives.
+Run a single service process with an absolute `MCPICNIC_STATE_DIR` on an encrypted volume, accessible only to its service user (mode 0700). The SQLite files contain private linked-device credentials. Encryption at rest depends on the host volume and backup configuration. Set `MCPICNIC_ADAPTER_TOKEN` to a private high-entropy bearer token of at least 32 bytes. The default address is `127.0.0.1:8788`; `MCPICNIC_LISTEN_ADDR` must specify a loopback IP. The service does not log requests, QR codes, or provider events. Importing pairing history requires a choice by the account owner.
 
 The authenticated gateway supplies `Authorization: Bearer <token>` and `X-MCPicnic-Owner` (stable identity derived on the server) on every setup request. It must strip any caller-supplied copies of those headers, authenticate the browser, and protect state-changing requests against cross-site submission. Keep the adapter behind a private gateway and disable request/response body capture at each hop. QR payloads are short-lived pairing credentials. Return them only to their authenticated owner, render them locally, and never send them to an assistant.
 
 | Method and path | Result |
 | --- | --- |
 | GET /healthz | 204 (bearer only) |
-| POST /v1/pairings | Send JSON `{"label":"Personal"}`. Returns 201 and the first QR or terminal pairing status. One pending attempt per owner. |
+| POST /v1/pairings | Send JSON `{"label":"Personal"}`. Optional `"history":{"catalogue":true,"text_days":7}` enables pairing import. Allowed text windows are 0, 7 and 30 days. Returns 201 and the first QR or terminal pairing status. One pending attempt per owner. |
 | GET /v1/pairings/current | Pending pairing status for the owner after a browser reload, or 204 if none is active. |
 | GET /v1/pairings/{attempt_id} | Current [pairing status](../../contracts/pairing.schema.json), including fresh challenges as they rotate. |
 | DELETE /v1/pairings/{attempt_id} | Ends a pending attempt and returns its terminal status. |
 | GET /v1/connections | `{"connections":[{"connection_id":"…","label":"Personal","status":"ready"}]}`. Device status may also be `offline` or `needs_pairing`. |
+| DELETE /v1/connections/{connection_id}/history | Turn off and erase the saved pairing import for this owner and connection. Return 204 and keep the device linked. |
 | DELETE /v1/connections/{connection_id} | Stops the connection, removes local device state and returns 204. If WhatsApp cannot confirm remote unlink, returns 502 with `remote_unlink_unconfirmed`: remove the device in WhatsApp → Linked devices on the phone. |
 
 Every new connection registers with WhatsApp as `MCPicnic`. WhatsApp controls how it displays that name in **Linked devices**. The account label stays in MCPicnic. Existing linked devices retain their original registration.
+
+For the optional pairing import, the adapter asks for up to 30 days of history and a 32 MiB full-sync transfer. It accepts eligible initial, recent and full chunks during the ten-minute pairing window. Each chunk is limited to 8 MiB compressed and 32 MiB expanded. The phone controls which chunks it supplies. Saved chat labels, native message references and optional text are encrypted with a key in the account directory. Protect the volume and its backups together. The owner’s erase action deletes the imported rows and key.
 
 Linked connections resume after restart. Interrupted attempts expire locally; if the process stopped during a scan or unlink, check Linked devices on the phone for the interrupted device. Terminal unsuccessful attempts remain queryable for ten minutes while the process runs. The adapter returns 404 for unknown IDs and for another owner's IDs. A second simultaneous pairing for the same owner returns 409. A caller can list connections to reconcile the outcome of a lost response.
 

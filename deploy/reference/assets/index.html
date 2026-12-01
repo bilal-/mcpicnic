@@ -3,10 +3,20 @@
 <body><main><header><h1>My MCP hub</h1><button id="logout" hidden>Sign out</button></header>
 <p id="notice" role="status"></p>
 <section id="login" hidden><h2>Operator sign-in</h2><form id="login-form"><label>Operator key <input type="password" id="key" required autocomplete="current-password"></label><button>Sign in</button></form></section>
-<section id="consent" hidden><h2 id="consent-title">Assistant access</h2><p>Select the accounts and actions to share. Recent-text reads start a local text index. Phone history and rich WhatsApp actions require their own permissions. The adapter keeps up to seven days or 1,000 recent messages per account.</p><form id="consent-form"><div id="choices"></div><button id="approve" disabled>Approve selected access</button> <button type="button" id="deny">Decline</button></form></section>
+<section id="consent" hidden><h2 id="consent-title">Assistant access</h2><p>Select the accounts and actions to share. Recent-text reads start a local text index. The recent index keeps up to 1,000 texts for seven days. Phone-history access can also open the pairing history you elected to save and request more from your phone. Rich WhatsApp actions have their own permissions.</p><form id="consent-form"><div id="choices"></div><button id="approve" disabled>Approve selected access</button> <button type="button" id="deny">Decline</button></form></section>
 <div id="workspace" hidden>
 <section><h2>WhatsApp accounts</h2><ul id="accounts"></ul>
-<form id="pair"><label>Account name <input id="label" maxlength="64" placeholder="Personal" required></label><button>Link account</button></form>
-<div id="pending" hidden><p>In WhatsApp on your phone, open <strong>Linked devices → Link a device</strong> and scan the code.</p><img id="qr" alt="WhatsApp pairing code"><button id="cancel">Cancel pairing</button></div></section>
+<form id="pair"><label>Account name <input id="label" maxlength="64" placeholder="Personal" required></label>
+<fieldset><legend>Keep history from this pairing</legend>
+<label for="history-choice">What should this account save?</label>
+<select id="history-choice" aria-describedby="history-help">
+<option value="off">Nothing from pairing</option>
+<option value="0">Chat list only</option>
+<option value="7">Chat list and 7 days of text</option>
+<option value="30">Chat list and 30 days of text</option>
+</select>
+<p id="history-help">WhatsApp chooses what it sends. Save names, identifiers and a message reference for up to 1,000 chats for 30 days and, optionally, up to 1,000 searchable texts. The text window starts when a message was sent. You can erase the import while keeping this account linked.</p>
+</fieldset><button>Link account</button></form>
+<div id="pending" hidden><p>In WhatsApp on your phone, open <strong>Linked devices → Link a device</strong> and scan the code.</p><p id="pair-history"></p><img id="qr" alt="WhatsApp pairing code"><button id="cancel">Cancel pairing</button></div></section>
 <section><h2>Assistants</h2><p>Add this custom connector URL in Claude, then choose <strong>Connect</strong> and approve access here.</p><code id="endpoint"></code><ul id="grants"></ul></section>
 </div></main></body></html>

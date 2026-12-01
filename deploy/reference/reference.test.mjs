@@ -44,16 +44,21 @@ test('operator pairs accounts and authorizes a revocable Claude connector', asyn
               connections: [{ label: 'Pilot fixture', connection_id: 'alpha', status: 'ready' }],
             });
           if (path === '/v1/pairings' && req.method === 'POST') {
-            assert.deepEqual(await req.json(), { label: 'Reference test' });
+            const request = await req.json();
+            if (request.label === 'Reference test') assert.deepEqual(request, { label: 'Reference test' });
+            else assert.deepEqual(request, { label: 'Import fixture', history: { catalogue: true, text_days: 7 } });
             return Response.json(
               {
                 attempt_id: 'test',
                 status: 'pending',
+                history: request.history ?? {catalogue: false, text_days: 0},
                 challenge: { method: 'qr', payload: 'fixture' },
               },
               { status: 201 },
             );
           }
+          if (path === '/v1/connections/alpha/history' && req.method === 'DELETE')
+            return new Response(null, { status: 204 });
           throw Error('Unexpected fixture path ' + path);
         },
       },
@@ -79,6 +84,12 @@ test('operator pairs accounts and authorizes a revocable Claude connector', asyn
   const session = signedIn.headers.get('set-cookie').split(';')[0];
   const pairing = await call('/manage/pairings', post({ label: 'Reference test' }, session));
   assert.equal(pairing.status, 201, await pairing.text());
+  const withImport = await call('/manage/pairings', post({label: 'Import fixture', history: {catalogue: true, text_days: 7}}, session));
+  assert.equal(withImport.status, 201);
+  assert.deepEqual((await withImport.json()).history, {catalogue: true, text_days: 7});
+  for (const history of [null, 'on', {catalogue: false, text_days: 7}, {catalogue: true, text_days: 365}]) {
+    assert.equal((await call('/manage/pairings', post({label: 'Invalid', history}, session))).status, 400);
+  }
   const accountList = await call('/manage/connections', { headers: { cookie: session } });
   assert.equal((await accountList.json()).connections.length, 1);
   const forged = post({ label: 'Other' }, session);
@@ -155,6 +166,13 @@ test('operator pairs accounts and authorizes a revocable Claude connector', asyn
     'read_thread',
     'search_messages',
   ]);
+  const erase = (cookie, requestOrigin) => call('/manage/connections/alpha/history',
+    { method: 'DELETE', headers: { origin: requestOrigin, cookie } });
+  assert.equal((await erase('', origin)).status, 401);
+  assert.equal((await erase(session, 'https://foreign.invalid')).status, 403);
+  assert.equal((await call('/manage/connections/alpha/history', {headers:{cookie:session}})).status, 405);
+  assert.equal((await call('/manage/pairings/alpha/history', {method:'DELETE',headers:{origin,cookie:session}})).status, 404);
+  assert.equal((await erase(session, origin)).status, 204);
   const inboxes = await (await rpc('tools/call', { name: 'list_inboxes', arguments: {} })).json();
   assert.equal(inboxes.result.structuredContent.inboxes[0].label, 'Pilot fixture');
   const grants = await (await call('/api/grants', { headers: { cookie: session } })).json();

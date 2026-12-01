@@ -28,6 +28,7 @@ const (
 )
 
 type archive struct {
+	dir    string
 	db     *sql.DB
 	secret []byte
 	active atomic.Bool
@@ -41,7 +42,7 @@ func openArchive(ctx context.Context, dir string) (*archive, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	a := &archive{db: db, now: time.Now}
+	a := &archive{db: db, dir: dir, now: time.Now}
 	if err = a.init(ctx); err != nil {
 		db.Close()
 		return nil, err
@@ -50,7 +51,10 @@ func openArchive(ctx context.Context, dir string) (*archive, error) {
 }
 func (a *archive) init(ctx context.Context) error {
 	_, err := a.db.ExecContext(ctx, `
- CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1),secret BLOB NOT NULL,active INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS owner_history(id TEXT PRIMARY KEY,kind TEXT NOT NULL,chat TEXT NOT NULL,peer TEXT NOT NULL,direct INTEGER NOT NULL,token TEXT NOT NULL,ts INTEGER NOT NULL,expires INTEGER NOT NULL,data BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS owner_history_by_chat ON owner_history(chat,kind);
+CREATE INDEX IF NOT EXISTS owner_history_by_expiry ON owner_history(expires);
+CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1),secret BLOB NOT NULL,active INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS feed_actions(k TEXT PRIMARY KEY, intent TEXT NOT NULL, result TEXT NOT NULL, created INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS feed_actions_created ON feed_actions(created);
  CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,thread TEXT NOT NULL,jid TEXT NOT NULL,label TEXT NOT NULL,sender TEXT NOT NULL,ts INTEGER NOT NULL,body TEXT NOT NULL);
@@ -81,6 +85,9 @@ func (a *archive) init(ctx context.Context) error {
 }
 func (a *archive) prune(ctx context.Context) error {
 	now := a.now()
+	if _, err := a.db.ExecContext(ctx, "DELETE FROM owner_history WHERE expires<=?", now.UnixMilli()); err != nil {
+		return err
+	}
 	if _, err := a.db.ExecContext(ctx, "DELETE FROM feed_actions WHERE created<?", now.Add(-dedupAge).Unix()); err != nil {
 		return err
 	}

@@ -1,7 +1,7 @@
 {
   "whatsapp_list_history_chats": {
     "title": "Find chats in WhatsApp phone history",
-    "description": "Ask the linked phone for recent conversations, including ones that predate pairing. The phone can leave this request unanswered. With recent-message access, indexed_page lists already-known chats separately when the first history page is empty. After a timeout, try a known chat with a recent message or use the authorized group directory. Coverage is partial and temporary.",
+    "description": "When the owner saved pairing history, list eligible saved chats first. Use the returned cursor to ask the linked phone for other chats. A phone request can time out. If that happens, try a known chat with a recent message or use the authorized group directory. With recent-message access, indexed_page can also list already-known chats when the first phone snapshot page is empty.",
     "capabilities": {
       "whatsapp.history_read": "Retrieve WhatsApp history"
     },
@@ -41,7 +41,9 @@
             "failed"
           ]
         },
-        "indexed_page": { "$ref": "tools.schema.json#/$defs/IndexedChatPage" },
+        "indexed_page": {
+          "$ref": "tools.schema.json#/$defs/IndexedChatPage"
+        },
         "threads": {
           "type": "array",
           "items": {
@@ -78,6 +80,10 @@
             "unconfirmed",
             "not_sent"
           ]
+        },
+        "history_source": {
+          "const": "pairing_import",
+          "description": "These historical results came from the account owner’s saved pairing import."
         }
       },
       "required": [
@@ -90,7 +96,7 @@
   },
   "whatsapp_search_history": {
     "title": "Search WhatsApp phone history",
-    "description": "Search ordinary direct and group texts from phone history for a literal phrase. A first request fetches a recent snapshot. Poll when pending; empty or timed out cannot rule out matching texts on the phone.",
+    "description": "Search available phone history and any eligible pairing history the owner saved for ordinary texts. Follow the returned cursor for more results. WhatsApp can supply partial history or leave a request unanswered. An empty result cannot rule out matching texts on the phone.",
     "capabilities": {
       "whatsapp.history_read": "Retrieve WhatsApp history"
     },
@@ -159,6 +165,10 @@
             "unconfirmed",
             "not_sent"
           ]
+        },
+        "history_source": {
+          "const": "pairing_import",
+          "description": "These historical results came from the account owner’s saved pairing import."
         }
       },
       "required": [
@@ -171,7 +181,7 @@
   },
   "whatsapp_read_history": {
     "title": "Read a chat from WhatsApp phone history",
-    "description": "Read earlier ordinary texts in one known conversation. If the account-wide snapshot is unavailable, a recently indexed message can anchor a request for up to 50 earlier messages in this chat. Results expire after ten minutes.",
+    "description": "Read eligible earlier texts saved for a known chat. Follow the returned cursor to continue into available phone history. A known message can anchor a request for up to 50 earlier messages. Live snapshots expire after ten minutes.",
     "capabilities": {
       "whatsapp.history_read": "Retrieve WhatsApp history"
     },
@@ -225,7 +235,10 @@
           "$ref": "tools.schema.json#/$defs/Id"
         },
         "anchor_status": {
-          "enum": ["used", "unavailable"],
+          "enum": [
+            "used",
+            "unavailable"
+          ],
           "description": "On a targeted read, whether MCPicnic used an eligible native WhatsApp message from that chat to request earlier history, or looked for one and found none."
         },
         "request_scope": {
@@ -242,6 +255,10 @@
             "unconfirmed",
             "not_sent"
           ]
+        },
+        "history_source": {
+          "const": "pairing_import",
+          "description": "These historical results came from the account owner’s saved pairing import."
         }
       },
       "required": [

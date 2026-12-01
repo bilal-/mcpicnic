@@ -46,9 +46,10 @@ async function authenticate(request, env) {
 }
 
 async function management(request, env, owner, path, fetcher) {
-  const match = /^\/manage\/(pairings|connections)(?:\/([A-Za-z0-9_-]{1,128}))?$/.exec(path);
+  const match = /^\/manage\/(pairings|connections)(?:\/([A-Za-z0-9_-]{1,128}))?(\/history)?$/.exec(path);
   if (!match) return json({}, 404);
-  const [, resource, id] = match;
+  const [, resource, id, historyPath] = match;
+  if (historyPath && (resource !== 'connections' || !id)) return json({}, 404);
   const methods =
     resource === 'pairings'
       ? id
@@ -73,12 +74,19 @@ async function management(request, env, owner, path, fetcher) {
   };
   let body;
   if (request.method === 'POST') {
-    const { label } = JSON.parse(await readBody(request, 1024, 'application/json'));
+    const data = JSON.parse(await readBody(request, 1024, 'application/json'));
+    const label = data?.label;
     if (typeof label !== 'string' || !label.trim() || [...label].length > 64) return json({}, 400);
-    body = JSON.stringify({ label: label.trim() });
+    const history = data.history;
+    if (history !== undefined && (
+      !history || typeof history.catalogue !== 'boolean' ||
+      ![0, 7, 30].includes(history.text_days) || (!history.catalogue && history.text_days !== 0) ||
+      Object.keys(history).some(key => !['catalogue', 'text_days'].includes(key))
+    )) return json({}, 400);
+    body = JSON.stringify({ label: label.trim(), history });
     headers['Content-Type'] = 'application/json';
   }
-  const response = await fetcher(new URL('/v1/' + resource + (id ? '/' + id : ''), origin), {
+  const response = await fetcher(new URL('/v1/' + resource + (id ? '/' + id : '') + (historyPath || ''), origin), {
     headers,
     body,
     method: request.method,
@@ -86,7 +94,7 @@ async function management(request, env, owner, path, fetcher) {
     signal: AbortSignal.timeout(30000),
   });
   if (
-    resource === 'connections' &&
+    resource === 'connections' && !historyPath &&
     id &&
     request.method === 'DELETE' &&
     (response.ok || response.status === 502)
@@ -98,7 +106,7 @@ async function management(request, env, owner, path, fetcher) {
   if (response.status >= 300 && response.status < 400) return json({}, 503);
   if (!response.ok)
     return json(
-      { error: response.status === 502 ? 'check_linked_devices' : 'request_failed' },
+      { error: response.status === 502 && !historyPath ? 'check_linked_devices' : 'request_failed' },
       response.status,
     );
   return json(

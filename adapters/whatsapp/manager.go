@@ -26,25 +26,28 @@ type challenge struct {
 	Payload string `json:"payload"`
 }
 type pairing struct {
-	ID         string     `json:"attempt_id"`
-	Status     string     `json:"status"`
-	Expires    string     `json:"expires_at,omitempty"`
-	Challenge  *challenge `json:"challenge,omitempty"`
-	Connection string     `json:"connection_id,omitempty"`
+	History    ownerHistoryPolicy `json:"history"`
+	ID         string             `json:"attempt_id"`
+	Status     string             `json:"status"`
+	Expires    string             `json:"expires_at,omitempty"`
+	Challenge  *challenge         `json:"challenge,omitempty"`
+	Connection string             `json:"connection_id,omitempty"`
 }
 type connection struct {
-	ID     string `json:"connection_id"`
-	Label  string `json:"label"`
-	Status string `json:"status"`
+	History ownerHistoryPolicy `json:"history"`
+	ID      string             `json:"connection_id"`
+	Label   string             `json:"label"`
+	Status  string             `json:"status"`
 }
 
 // Only linked connections are restored. A durable deletion marker makes unlink win over a crash.
 type record struct {
-	Owner   string `json:"owner"`
-	Label   string `json:"label"`
-	Attempt string `json:"attempt_id"`
-	ID      string `json:"connection_id"`
-	State   string `json:"state"`
+	History ownerHistoryPolicy `json:"history"`
+	Owner   string             `json:"owner"`
+	Label   string             `json:"label"`
+	Attempt string             `json:"attempt_id"`
+	ID      string             `json:"connection_id"`
+	State   string             `json:"state"`
 }
 type entry struct {
 	ops         sync.WaitGroup
@@ -161,19 +164,28 @@ func (m *manager) restore() error {
 		if r.State != "paired" {
 			return errors.New("unknown connection state")
 		}
+		if !r.History.valid() {
+			return errors.New("invalid saved history policy")
+		}
 		ctx, cancel := context.WithCancel(context.Background())
-		dev, err := m.open(ctx, dir)
+		dev, err := m.openConnection(ctx, dir, r.History)
 		if err != nil {
 			cancel()
 			return err
 		}
-		e := &entry{record: r, device: dev, pair: pairing{ID: r.Attempt, Status: "paired", Connection: r.ID}, cancel: cancel, done: make(chan struct{})}
+		e := &entry{record: r, device: dev, pair: pairing{History: r.History, ID: r.Attempt, Status: "paired", Connection: r.ID}, cancel: cancel, done: make(chan struct{})}
 		m.entries[r.Attempt] = e
 		go func() { defer close(e.done); _ = dev.Resume(ctx) }()
 	}
 	return nil
 }
 func (m *manager) begin(ctx context.Context, owner, label string) (pairing, error) {
+	return m.beginWithHistory(ctx, owner, label, ownerHistoryPolicy{})
+}
+func (m *manager) beginWithHistory(ctx context.Context, owner, label string, policy ownerHistoryPolicy) (pairing, error) {
+	if !policy.valid() {
+		return pairing{}, invalid
+	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -185,7 +197,7 @@ func (m *manager) begin(ctx context.Context, owner, label string) (pairing, erro
 			return pairing{}, errBusy
 		}
 	}
-	r := record{Owner: owner, Label: label, Attempt: newID(), ID: newID(), State: "pending"}
+	r := record{History: policy, Owner: owner, Label: label, Attempt: newID(), ID: newID(), State: "pending"}
 	dir := filepath.Join(m.root, r.ID)
 	if err := os.Mkdir(dir, 0700); err != nil {
 		m.mu.Unlock()
@@ -197,14 +209,14 @@ func (m *manager) begin(ctx context.Context, owner, label string) (pairing, erro
 		return pairing{}, err
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
-	dev, err := m.open(lifetime, dir)
+	dev, err := m.openConnection(lifetime, dir, policy)
 	if err != nil {
 		cancel()
 		os.RemoveAll(dir)
 		m.mu.Unlock()
 		return pairing{}, errProvider
 	}
-	e := &entry{record: r, pair: pairing{ID: r.Attempt, Status: "pending"}, device: dev, cancel: cancel, done: make(chan struct{}), first: make(chan struct{})}
+	e := &entry{record: r, pair: pairing{History: r.History, ID: r.Attempt, Status: "pending"}, device: dev, cancel: cancel, done: make(chan struct{}), first: make(chan struct{})}
 	m.entries[r.Attempt] = e
 	deadline := time.Now().Add(3 * time.Minute)
 	e.timer = time.AfterFunc(time.Until(deadline), func() { m.finish(e, "expired") })
@@ -251,7 +263,7 @@ func (m *manager) pair(ctx context.Context, e *entry, deadline time.Time) {
 		r.State = "paired"
 		if save(filepath.Join(m.root, r.ID), r) == nil {
 			e.record = r
-			e.pair = pairing{ID: r.Attempt, Status: "paired", Connection: r.ID}
+			e.pair = pairing{History: r.History, ID: r.Attempt, Status: "paired", Connection: r.ID}
 			e.signal()
 			e.timer.Stop()
 			return
@@ -336,7 +348,7 @@ func (m *manager) list(owner string) []connection {
 	}
 	for _, e := range m.entries {
 		if e.record.Owner == owner && e.record.State == "paired" {
-			out = append(out, connection{ID: e.record.ID, Label: e.record.Label, Status: e.device.Status()})
+			out = append(out, connection{History: e.record.History, ID: e.record.ID, Label: e.record.Label, Status: e.device.Status()})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

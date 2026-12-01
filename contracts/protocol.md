@@ -55,6 +55,8 @@ For every call, derive the user and grant from validated authorization. Resolve 
 
 The [pairing status schema](pairing.schema.json) defines what begin_pairing and pairing_status return. Treat the QR payload as a short-lived secret and render it only for the owner. The attempt moves from pending to one terminal state. A refreshed challenge may replace an earlier one within the same pending attempt.
 
+A connector can offer an owner a storage choice before pairing when registration determines what data the provider will deliver. Record that choice per connection. An omitted option must preserve the previous default. Assistant authorization is independent. Apply the current grant to each operation on saved data and offer the owner a way to erase that import while staying connected.
+
 Pairing sessions and messaging credentials belong to the connector. An assistant never receives a pairing challenge, browser session credential, or provider token. The hub must resolve concurrent pairing, disconnect, and restart consistently. A stale callback cannot resurrect an unlinked connection.
 
 ## Assistant adapter

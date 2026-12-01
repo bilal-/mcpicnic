@@ -59,17 +59,18 @@ function on(id, event, action) {
   });
 }
 
-function item(parent, text, action, handler) {
+function item(parent, text, action, handler, secondAction, secondHandler) {
   const row = document.createElement('li');
   row.append(document.createTextNode(text));
-  if (action) {
+  for (const [name, run] of [[action, handler], [secondAction, secondHandler]]) {
+    if (!name) continue;
     const button = document.createElement('button');
-    button.textContent = action;
+    button.textContent = name;
     button.onclick = async () => {
-      if (!confirm(action + '? ' + text)) return;
+      if (!confirm(name + '? ' + text)) return;
       button.disabled = true;
       try {
-        await handler();
+        await run();
         await workspace();
       } catch (error) {
         message(error.message);
@@ -81,6 +82,11 @@ function item(parent, text, action, handler) {
   parent.append(row);
 }
 
+function historyLabel(history) {
+  if (!history) return 'Pairing history setting unavailable';
+  if (!history.catalogue) return 'Pairing history off';
+  return history.text_days ? 'Chat list and ' + history.text_days + ' days of text' : 'Chat list only';
+}
 async function renderAttempt(data) {
   clearTimeout(timer);
   attempt = data?.status === 'pending' ? data.attempt_id : null;
@@ -94,6 +100,7 @@ async function renderAttempt(data) {
     }
     return;
   }
+  el('pair-history').textContent = historyLabel(data.history);
   const qr = qrcode(0, 'M');
   qr.addData(data.challenge.payload);
   qr.make();
@@ -118,10 +125,12 @@ async function workspace() {
   ]);
   el('accounts').replaceChildren();
   el('grants').replaceChildren();
-  for (const row of accounts.connections)
-    item(el('accounts'), row.label + ' · ' + row.status, 'Unlink', () =>
-      api('/manage/connections/' + encodeURIComponent(row.connection_id), 'DELETE'),
-    );
+  for (const row of accounts.connections) {
+    const accountPath = '/manage/connections/' + encodeURIComponent(row.connection_id);
+    item(el('accounts'), row.label + ' · ' + row.status + ' · ' + historyLabel(row.history),
+      'Unlink', () => api(accountPath, 'DELETE'),
+      row.history?.catalogue && 'Turn off and erase pairing history', () => api(accountPath + '/history', 'DELETE'));
+  }
   if (!accounts.connections.length) item(el('accounts'), 'No linked accounts.');
   for (const grant of grants.grants) {
     const names = grant.connections.map((c) => c.label + ' (' + c.permissions.join(', ') + ')');
@@ -187,9 +196,13 @@ on('logout', 'click', async () => {
   await api('/owner/sign-out', 'POST');
   location.replace('/');
 });
-on('pair', 'submit', async () =>
-  renderAttempt(await api('/manage/pairings', 'POST', { label: el('label').value })),
-);
+on('pair', 'submit', async () => {
+  const choice = el('history-choice').value;
+  const history = { catalogue: choice !== 'off', text_days: choice === 'off' ? 0 : Number(choice) };
+  const pairing = await api('/manage/pairings', 'POST', { label: el('label').value, history });
+  el('history-choice').value = 'off';
+  await renderAttempt(pairing);
+});
 on('cancel', 'click', async () => {
   const id = attempt;
   attempt = null;

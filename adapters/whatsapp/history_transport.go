@@ -171,6 +171,17 @@ func (d *whatsappDevice) observeHistory(ctx context.Context, event any) {
 	case *events.Disconnected:
 		d.historical.mu.Lock()
 		// The library normally reconnects once immediately after pairing.
+		// Owner consent predates the QR. Keep the same bounded window, queued
+		// owner downloads and deletion masks across that first reconnect only.
+		// Grant-scoped locators, reads and responses still end at disconnect.
+		if p := d.historical.pairOffers; p != nil && p.firstReconnect && d.ownerImportEnabled() && d.archive.now().Before(p.until) {
+			p.firstReconnect = false
+			clear(p.byID)
+			clear(p.inlineIDs)
+			d.clearHistorySessionsLocked()
+			d.historical.mu.Unlock()
+			return
+		}
 		var until time.Time
 		if p := d.historical.pairOffers; p != nil && p.firstReconnect && len(p.byID) == 0 && len(p.inlineIDs) == 0 {
 			until = p.until
@@ -182,15 +193,19 @@ func (d *whatsappDevice) observeHistory(ctx context.Context, event any) {
 		d.historical.mu.Unlock()
 	case *events.LoggedOut:
 		d.clearHistory()
+		d.purgeOwnerHistory(ctx)
 	case *events.PrivacySettings, *events.Blocklist:
 		d.invalidatePairOffers()
+		d.purgeOwnerHistory(ctx)
 	case *events.AppState:
 		if e.SyncActionValue != nil && (e.GetChatLockSettings() != nil || e.GetLockChatAction() != nil) {
 			d.clearHistory()
+			d.purgeOwnerHistory(ctx)
 		}
 	case *events.GroupInfo:
 		if e.Ephemeral != nil || e.Delete != nil || len(e.Leave) > 0 {
 			d.invalidatePairOffers()
+			d.forgetOwnerItem(e.JID, "", true)
 		}
 	case *events.ClearChat:
 		d.invalidatePairOffers()
@@ -214,6 +229,10 @@ func (d *whatsappDevice) observeHistory(ctx context.Context, event any) {
 		}
 		if pm != nil && pm.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SETTING {
 			d.invalidatePairOffers()
+			d.forgetOwnerItem(e.Info.Chat, "", true)
+		} else if pm != nil && pm.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SYNC_RESPONSE && pm.GetEphemeralExpiration() != 0 && d.validPrimaryTimerSync(ctx, e, pm) {
+			d.invalidatePairOffers()
+			d.forgetOwnerItem(e.Info.Chat, "", true)
 		}
 		if pm != nil && (pm.GetType() == waE2E.ProtocolMessage_REVOKE || pm.GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT) {
 			d.invalidatePairOffers()

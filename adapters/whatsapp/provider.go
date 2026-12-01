@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,18 +36,20 @@ type device interface {
 }
 
 type whatsappDevice struct {
-	historical      deviceHistory
-	actions         messageActionState
-	feed            deviceFeed
-	observed        observedFeatures
-	directory       directorySource
-	store           *sqlstore.Container
-	client          *whatsmeow.Client
-	paired          atomic.Bool
-	archive         *archive
-	self            atomic.Pointer[deviceIdentity]
-	stopMaintenance context.CancelFunc
-	maintenanceDone chan struct{}
+	ownerHistoryPolicy atomic.Pointer[ownerHistoryPolicy]
+	ownerHistoryMu     sync.Mutex
+	historical         deviceHistory
+	actions            messageActionState
+	feed               deviceFeed
+	observed           observedFeatures
+	directory          directorySource
+	store              *sqlstore.Container
+	client             *whatsmeow.Client
+	paired             atomic.Bool
+	archive            *archive
+	self               atomic.Pointer[deviceIdentity]
+	stopMaintenance    context.CancelFunc
+	maintenanceDone    chan struct{}
 }
 
 func openDevice(ctx context.Context, dir string) (device, error) {
@@ -73,6 +76,7 @@ func openDevice(ctx context.Context, dir string) (device, error) {
 	}
 	maintenanceCtx, stop := context.WithCancel(ctx)
 	d := &whatsappDevice{directory: whatsAppDirectory{client}, store: container, client: client, archive: history, stopMaintenance: stop, maintenanceDone: make(chan struct{})}
+	client.GetClientPayload = d.clientPayload
 	d.setIdentity(session.GetJID(), session.GetLID())
 	go func() { defer close(d.maintenanceDone); history.maintain(maintenanceCtx) }()
 	d.paired.Store(session.ID != nil)

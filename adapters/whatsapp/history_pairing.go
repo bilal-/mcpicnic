@@ -22,6 +22,8 @@ func temporaryPairDownload(err error) bool {
 // A new device can receive a download offer before its owner has granted
 // historical access. Store only three short-lived encrypted media locators.
 type pairingHistoryOffers struct {
+	ownerSeen      map[string]bool    // historical.mu
+	ownerBlocks    ownerHistoryBlocks // ownerHistoryMu
 	until          time.Time
 	firstReconnect bool
 	ctx            context.Context
@@ -74,6 +76,7 @@ func (d *whatsappDevice) rememberPairOffer(id string, n *waE2E.HistorySyncNotifi
 	if p == nil || h.flights[n.GetOriginalMessageID()] != nil || !d.archive.now().Before(p.until) || len(n.GetInitialHistBootstrapInlinePayload()) > maxCompressedHistory || n.GetFileLength() > maxCompressedHistory {
 		return true
 	}
+	d.scheduleOwnerPairOfferLocked(p, id, n)
 	if n.InitialHistBootstrapInlinePayload != nil {
 		d.consumeInlinePairOfferLocked(p, id, n)
 		return true

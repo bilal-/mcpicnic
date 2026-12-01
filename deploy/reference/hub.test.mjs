@@ -806,12 +806,14 @@ test('the read-only shortcut exposes exactly the authorized read tools from the 
 test('cached WhatsApp tool names surface authorized history, phone-only chats and sync outcomes', async t => {
   const older = { message_id: 'old', conversation_id: 'family', sender: 'Test', timestamp: '2024-10-01T12:00:00Z', text: 'train tickets' };
   let state = 'pending';
+  let fromPairing = false;
   const s = await setup(t, (name, args) => {
     if (name === 'whatsapp_list_history_chats' && state === 'service-error')
       return Response.json({code:'not_found'}, {status:404});
     if (name === 'whatsapp_list_history_chats') return Response.json({
       threads: state === 'received' ? [{conversation_id: 'family', label: 'Family'}] : [],
-      history_coverage: 'partial', sync_state: state
+      history_coverage: 'partial', sync_state: state,
+      ...(fromPairing && { history_source: 'pairing_import', request_scope: 'none' })
     });
     if (name === 'read_thread' && args.conversation_id === 'family')
       return Response.json({ code: 'not_found' }, {status: 404});
@@ -841,6 +843,9 @@ test('cached WhatsApp tool names surface authorized history, phone-only chats an
   const full = (await call('list_threads', {limit:1})).structuredContent;
   assert.equal(full.next_cursor, 'phone:');
   assert.deepEqual((await call('list_threads', {cursor:full.next_cursor})).structuredContent.threads.map(row=>row.label), ['Family']);
+  fromPairing = true;
+  assert.match((await call('list_threads', {cursor:'phone:'})).structuredContent.history_note, /saved pairing history/);
+  fromPairing = false;
   for (state of ['timed_out', 'failed'])
     assert.match((await call('list_threads', {cursor:'phone:'})).structuredContent.history_note, /coverage is unknown/);
   state = 'service-error';

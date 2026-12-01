@@ -21,7 +21,7 @@
     },
     "whatsapp.history_read": {
       "label": "Retrieve WhatsApp history",
-      "description": "Request recent or earlier ordinary texts from your linked phone and read a temporary history snapshot.",
+      "description": "Read eligible saved pairing history and request earlier ordinary texts from your linked phone.",
       "group": "Messages & history"
     },
     "whatsapp.history_details_read": {

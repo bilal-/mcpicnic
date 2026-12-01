@@ -72,7 +72,7 @@ export async function readWithHistory(name, args, callRecent, callPhone, groupsA
   if (page.request_scope === 'account') guidance.push(name === 'read_thread'
     ? 'This lookup used the account-wide snapshot. No chat-specific request is shown for this conversation.'
     : 'This lookup used the account-wide snapshot.');
-  if (page.request_scope === 'none') guidance.push('No phone request is associated with this result.');
+  if (page.request_scope === 'none' && page.history_source !== 'pairing_import') guidance.push('No phone request is associated with this result.');
   if (page.send_status === 'acknowledged' && page.sync_state !== 'received') guidance.push('WhatsApp acknowledged the request at its server. This acknowledgement does not confirm a reply from the phone.');
   if (name === 'read_thread' && page.anchor_status === 'unavailable')
     guidance.push('MCPicnic looked for an eligible WhatsApp message in this chat to start an earlier-history request and found none. Knowing the contact or group ID alone is insufficient.');
@@ -87,7 +87,9 @@ export async function readWithHistory(name, args, callRecent, callPhone, groupsA
   return success({
     [key]: [...rows, ...page[key].filter(item => !seen.has(item[id]))],
     history_coverage: 'partial',
-    history_note: [coverageNotes[page.sync_state], ...guidance].join(' '),
+    history_note: [page.history_source === 'pairing_import'
+      ? "These historical results came from this account’s saved pairing history. This page did not request a fresh phone snapshot. Follow next_cursor to continue. Coverage is partial."
+      : coverageNotes[page.sync_state], ...guidance].join(' '),
     ...(page.next_cursor && { next_cursor: phonePrefix + page.next_cursor })
   });
 }

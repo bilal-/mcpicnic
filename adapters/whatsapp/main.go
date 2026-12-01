@@ -44,7 +44,8 @@ func handler(m *manager, token string) http.Handler {
 	mux.HandleFunc("POST /v1/pairings", func(w http.ResponseWriter, r *http.Request) {
 		content, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		var req struct {
-			Label string `json:"label"`
+			Label   string             `json:"label"`
+			History ownerHistoryPolicy `json:"history"`
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
 		dec.DisallowUnknownFields()
@@ -57,7 +58,11 @@ func handler(m *manager, token string) http.Handler {
 			writeJSON(w, 400, map[string]string{"error": "invalid_label"})
 			return
 		}
-		p, err := m.begin(r.Context(), r.Header.Get("X-MCPicnic-Owner"), req.Label)
+		if !req.History.valid() {
+			writeJSON(w, 400, map[string]string{"error": "invalid_history"})
+			return
+		}
+		p, err := m.beginWithHistory(r.Context(), r.Header.Get("X-MCPicnic-Owner"), req.Label, req.History)
 		if err != nil {
 			failure(w, err)
 			return
@@ -89,6 +94,13 @@ func handler(m *manager, token string) http.Handler {
 	mux.HandleFunc("POST /v1/connections/{id}/operations/{op}", m.handleOperation)
 	mux.HandleFunc("GET /v1/connections", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string][]connection{"connections": m.list(r.Header.Get("X-MCPicnic-Owner"))})
+	})
+	mux.HandleFunc("DELETE /v1/connections/{id}/history", func(w http.ResponseWriter, r *http.Request) {
+		if err := m.disableHistory(r.Context(), r.Header.Get("X-MCPicnic-Owner"), r.PathValue("id")); err != nil {
+			failure(w, err)
+			return
+		}
+		w.WriteHeader(204)
 	})
 	mux.HandleFunc("DELETE /v1/connections/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if err := m.unlink(r.Header.Get("X-MCPicnic-Owner"), r.PathValue("id")); err != nil {

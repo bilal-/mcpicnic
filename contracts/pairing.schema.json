@@ -4,6 +4,13 @@
   "type": "object",
   "required": ["attempt_id", "status"],
   "properties": {
+    "history": {
+      "description": "Optional owner choice on a WhatsApp pairing. Earlier adapters can omit this field from the pairing status.",
+      "type": "object", "additionalProperties": false, "required": ["catalogue", "text_days"],
+      "properties": { "catalogue": { "type": "boolean" }, "text_days": { "enum": [0, 7, 30] } },
+      "if": { "properties": { "catalogue": { "const": false } } },
+      "then": { "properties": { "text_days": { "const": 0 } } }
+    },
     "attempt_id": { "type": "string", "minLength": 1 },
     "status": { "enum": ["pending", "paired", "expired", "cancelled", "failed"] }
   },
