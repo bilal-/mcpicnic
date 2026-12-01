@@ -69,6 +69,7 @@ type actionRecord struct {
 }
 type actionScope struct{ grant, chat string }
 type actionWindow struct {
+	pollTest      *phonePollTest
 	watchingSince time.Time
 	alternate     types.JID
 	observe       bool
@@ -85,6 +86,9 @@ type messageActionState struct {
 
 func (s *messageActionState) prune(now time.Time) {
 	for k, w := range s.windows {
+		if w.pollTest != nil && !now.Before(w.pollTest.ExpiresAt) {
+			w.pollTest = nil
+		}
 		if !w.expires.After(now) {
 			delete(s.windows, k)
 			continue
@@ -111,12 +115,11 @@ func (d *whatsappDevice) openActionWindow(grant string, jid types.JID, observe b
 	jid = d.chatJID(jid)
 	scope := actionScope{grant, d.archive.threadID(jid.String())}
 	var alternate types.JID
+	var conflictingSelf bool
 	if d.directory != nil && directJID(jid) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if other, err := d.directory.alternate(ctx, jid); err == nil && directJID(other) {
-			alternate = d.chatJID(other)
-		}
+		alternate, conflictingSelf = d.actionAlternate(ctx, jid)
 	}
 	now := d.archive.now()
 	s := &d.actions
@@ -127,6 +130,10 @@ func (d *whatsappDevice) openActionWindow(grant string, jid types.JID, observe b
 		s.windows = map[actionScope]*actionWindow{}
 	}
 	w := s.windows[scope]
+	if w != nil && !w.alternate.IsEmpty() && (conflictingSelf || (!alternate.IsEmpty() && w.alternate != alternate)) {
+		delete(s.windows, scope)
+		w = nil
+	}
 	if w == nil {
 		if len(s.windows) >= 64 {
 			return scope, unavailable
@@ -445,11 +452,70 @@ func (d *whatsappDevice) observeGrantedActionMessage(grant string, event *events
 		d.observeActionMessage(context.Background(), grant, event, false)
 	}
 }
+
+// Both of the account's own addresses are already canonicalized by chatJID.
+// A stale or conflicting contact lookup must never bind a DM to the self chat.
+func (d *whatsappDevice) actionAlternate(ctx context.Context, jid types.JID) (alternate types.JID, conflictingSelf bool) {
+	other, err := d.knownAlternate(ctx, jid)
+	if err != nil || other.IsEmpty() {
+		return types.EmptyJID, false
+	}
+	self := d.self.Load()
+	if self != nil && (d.chatJID(jid) == self.jid || d.chatJID(other) == self.jid) {
+		return types.EmptyJID, d.chatJID(jid) != d.chatJID(other)
+	}
+	return other, false
+}
+
+// The SDK may first learn a contact's PN/LID mapping while processing a live
+// message, after the assistant opened a watch under the other address.
+func (d *whatsappDevice) refreshActionAliases(ctx context.Context, jid types.JID) {
+	if d.directory == nil || !directJID(jid) {
+		return
+	}
+	now := d.archive.now()
+	s := &d.actions
+	s.mu.Lock()
+	needed := false
+	for _, w := range s.windows {
+		if directJID(w.jid) && (w.jid.Server != jid.Server || (w.jid == jid && !w.alternate.IsEmpty())) && now.Before(w.expires) {
+			needed = true
+			break
+		}
+	}
+	s.mu.Unlock()
+	if !needed {
+		return
+	}
+
+	// Resolve from the device's local identity store. Message content and
+	// names cannot bind a watch to an additional address.
+	other, conflictingSelf := d.actionAlternate(ctx, jid)
+	if other.IsEmpty() && !conflictingSelf {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for scope, w := range s.windows {
+		if w.jid == jid && !w.alternate.IsEmpty() && (conflictingSelf || w.alternate != other) {
+			delete(s.windows, scope)
+		} else if w.jid == other && w.alternate.IsEmpty() {
+			w.alternate = jid
+		} else if (w.alternate == jid && w.jid != other) || (w.jid == other && w.alternate != jid) {
+			// Data from two conflicting verified bindings must never be mixed.
+			delete(s.windows, scope)
+		}
+	}
+}
+
 func (d *whatsappDevice) observeActionMessage(ctx context.Context, grant string, e *events.Message, ownSend bool) {
 	if e == nil || e.Message == nil || e.Info.ID == "" || e.Info.Chat.IsEmpty() || e.Info.Chat.Server != types.GroupServer && !directJID(e.Info.Chat) {
 		return
 	}
 	jid := d.chatJID(e.Info.Chat)
+	if e.SourceWebMsg == nil {
+		d.refreshActionAliases(ctx, jid)
+	}
 	m := e.Message
 	if p := m.GetProtocolMessage(); p != nil {
 		if p.GetType() == waE2E.ProtocolMessage_REVOKE {
@@ -467,6 +533,9 @@ func (d *whatsappDevice) observeActionMessage(ctx context.Context, grant string,
 		return
 	}
 	if (grant == "" || ownSend) && d.skipUncertainOutgoing(ctx, e) {
+		if grant == "" && !ownSend {
+			d.checkExcludedPollTest(ctx, jid, e)
+		}
 		return
 	}
 	if e.IsEphemeral || e.IsViewOnce || e.IsViewOnceV2 || e.IsViewOnceV2Extension || e.IsSpoiler || e.IsBotInvoke || e.IsGroupMentioned || e.SourceWebMsg != nil && grant == "" {
@@ -475,7 +544,7 @@ func (d *whatsappDevice) observeActionMessage(ctx context.Context, grant string,
 	s := &d.actions
 	s.mu.Lock()
 	s.prune(d.archive.now())
-	var eligible []actionScope
+	eligible := make(map[actionScope]*actionWindow)
 	var targetRecord *actionRecord
 	for scope := range s.windows {
 		if !s.windows[scope].matchesJID(jid) || (grant != "" && scope.grant != grant) {
@@ -488,7 +557,7 @@ func (d *whatsappDevice) observeActionMessage(ctx context.Context, grant string,
 			watchPoll = target != nil && target.watchPollUntil.After(d.archive.now())
 		}
 		if w.observe || ownSend || watchPoll {
-			eligible = append(eligible, scope)
+			eligible[scope] = w
 			if targetRecord == nil {
 				id := m.GetPollUpdateMessage().GetPollCreationMessageKey().GetID()
 				if id == "" {
@@ -590,9 +659,8 @@ func (d *whatsappDevice) observeActionMessage(ctx context.Context, grant string,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.prune(d.archive.now())
-	for _, scope := range eligible {
-		w := s.windows[scope]
-		if w == nil {
+	for scope, w := range eligible {
+		if s.windows[scope] != w || !w.matchesJID(jid) {
 			continue
 		}
 		if target != "" {
@@ -639,6 +707,9 @@ func (d *whatsappDevice) observeActionMessage(ctx context.Context, grant string,
 		}
 		cp := *record
 		w.records[cp.summary.ID] = &cp
+		if grant == "" && !ownSend && w.pollTest != nil && d.matchesPhonePollTest(w, e) {
+			w.pollTest.State = "captured"
+		}
 	}
 }
 func contextForMessage(m proto.Message, c *waE2E.ContextInfo) {

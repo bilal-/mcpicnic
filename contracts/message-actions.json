@@ -25,6 +25,10 @@
           "minimum": 1,
           "maximum": 100
         },
+        "start_poll_test": {
+          "type": "boolean",
+          "description": "Only when the member asks to diagnose phone poll capture: open a five-minute test for this direct chat. The member must personally send the generated title and both options from their primary phone. Ask them to choose a chat where they want the test poll to be visible. This tool does not send a poll."
+        },
         "starred_only": {
           "type": "boolean"
         }
@@ -50,6 +54,20 @@
         "outgoing_retention": {
           "enum": ["requires_timer_evidence", "excluded_by_timer", "eligible_if_non_disappearing"],
           "description": "Current eligibility for outgoing direct-chat content. An unknown stored timer requires affirmative timer-off evidence, which a live device message may itself supply. A known active timer excludes outgoing content, and protected messages are always excluded."
+        },
+        "poll_test": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["title", "options", "state", "expires_at"],
+          "properties": {
+            "title": { "type": "string" },
+            "options": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "string" } },
+            "state": {
+              "enum": ["awaiting", "excluded_unknown_timer", "captured"],
+              "description": "Awaiting means no qualifying copy of this exact test has been confirmed. Excluded_unknown_timer means the test arrived and its timer could not be verified. Captured means the exact test poll entered this chat’s rich-item watch."
+            },
+            "expires_at": { "type": "string", "format": "date-time" }
+          }
         },
         "observation_note": {
           "type": "string",

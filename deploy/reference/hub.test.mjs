@@ -1143,3 +1143,35 @@ test('rich references require current rich-item and message access on the select
   await s.db.prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?').bind(JSON.stringify(['whatsapp.receipts_read','whatsapp.message_items_read']), 'a1').run();
   await check('a1',null);
 });
+
+test('a requested phone-poll test distinguishes receipt from ordinary watch eligibility', async t => {
+  let state;
+  const s = await setup(t, (name, args) => {
+    if (name !== 'whatsapp_list_message_items') return;
+    if (args.start_poll_test) state = 'awaiting';
+    return Response.json({conversation_id:'chat', items:[], coverage:'partial',
+      outgoing_retention:'requires_timer_evidence',
+      ...(state && {poll_test:{title:'MCPicnic test fixture',options:['First','Second'],
+        expires_at:'2026-12-01T01:10:00Z',state}})
+    });
+  });
+  const grant = await s.grant(await s.register(), alice, [
+    s.pick('a1','messaging.read','whatsapp.message_items_read'), s.pick('a2','messaging.read')
+  ]);
+  const list = async (args={}) => (await (await s.rpc(grant.access_token,'tools/call',{
+    name:'whatsapp_list_message_items',arguments:{connection_id:'a1',conversation_id:'chat',...args}
+  })).json()).result;
+  const ordinary = (await list()).structuredContent;
+  assert.equal(ordinary.poll_test, undefined);
+  assert.match(ordinary.observation_note, /cannot establish whether the linked device received/);
+  const started = (await list({start_poll_test:true})).structuredContent;
+  assert.equal(started.poll_test.state,'awaiting');
+  assert.equal(s.calls.at(-1).args.start_poll_test, true);
+  state = 'excluded_unknown_timer';
+  assert.match((await list()).structuredContent.observation_note, /received the matching test poll.*excluded/);
+  state = 'captured';
+  assert.match((await list()).structuredContent.observation_note, /added it to this chat/);
+  const before = s.calls.length;
+  assert.equal((await list({connection_id:'a2',start_poll_test:true})).isError, true);
+  assert.equal(s.calls.length,before);
+});

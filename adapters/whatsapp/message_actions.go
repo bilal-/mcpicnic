@@ -58,11 +58,17 @@ func (d *whatsappDevice) executeMessageAction(ctx context.Context, grant, op str
 	cid := d.archive.threadID(j.String())
 	switch op {
 	case "whatsapp_list_message_items":
+		if in.StartPollTest && !directJID(j) {
+			return nil, invalid
+		}
 		scope, err := d.openActionWindow(grant, j, true)
 		if err != nil {
 			return nil, err
 		}
 		page := d.actionItems(scope, in.Limit, in.StarredOnly)
+		if test := d.phonePollTestFor(scope, in.StartPollTest); test != nil {
+			page["poll_test"] = test
+		}
 		if directJID(j) {
 			seconds, known, err := d.directChatTimer(ctx, j)
 			if err == nil {

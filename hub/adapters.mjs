@@ -236,11 +236,26 @@ export async function execute(env, grant, row, name, args, fetcher, access) {
       const historyNote = phoneHistory + ' ' + (name === 'list_threads' && !args.cursor ? note + ' ' + whatsappDirectoryNote(row) : note);
       return success({ ...value, history_note: historyNote });
     }
-    if (row.app_id === 'whatsapp' && name === 'whatsapp_list_message_items' && !value.items.length) {
-      const history = row.operations.has('whatsapp_request_history_items')
-        ? 'For an earlier poll or attachment, use whatsapp_request_history_items for this chat, then list its items again.'
-        : 'Retrieving earlier rich items also requires phone history access for this account.';
-      return success({ ...value, observation_note: 'No matching rich items are available in this chat’s temporary watch. A poll sent before the watch opened can be missing. Text search does not search poll objects. ' + history });
+    if (row.app_id === 'whatsapp' && name === 'whatsapp_list_message_items') {
+      if (value.poll_test) {
+        const explanations = {
+          awaiting: 'The five-minute test is open. Only a handset poll with this exact title and options in this chat can settle it. Awaiting alone gives no reason for a missing poll.',
+          excluded_unknown_timer: 'The linked device received the matching test poll. The adapter excluded it because it could not establish the disappearing-message setting.',
+          captured: 'The linked device received the matching test poll and the adapter added it to this chat’s rich-item watch.'
+        };
+        return success({ ...value, observation_note: explanations[value.poll_test.state] });
+      }
+      if (!value.items.length) {
+        const note = ['No matching rich items are available in this watch. Text search does not search poll objects.'];
+        if (value.outgoing_retention === 'requires_timer_evidence')
+          note.push('The disappearing-message setting is unknown for outgoing messages in this chat. This state alone cannot establish whether the linked device received a particular poll.');
+        if (value.outgoing_retention === 'excluded_by_timer')
+          note.push('The adapter has a disappearing-message timer for this chat and excludes outgoing polls.');
+        note.push(row.operations.has('whatsapp_request_history_items')
+          ? 'For an earlier poll or attachment, use whatsapp_request_history_items for this chat, then list its items again.'
+          : 'Retrieving earlier rich items also requires phone history access for this account.');
+        return success({ ...value, observation_note: note.join(' ') });
+      }
     }
     const listTool = row.app_id === 'whatsapp' && feedLists.get(name);
     if (listTool) {

@@ -19,6 +19,7 @@ const attachmentLimit = 1 << 20
 var actionPhone = regexp.MustCompile(`^\+[1-9][0-9]{5,14}$`)
 
 type actionInput struct {
+	StartPollTest                                            bool
 	EventTitle, EventStart, EventEnd, EventDescription, RSVP string
 	DisplayName, PhoneNumber, PlaceName, PlaceAddress        string
 	Latitude, Longitude                                      float64
@@ -59,6 +60,7 @@ func messageActionFields(op string, in *opInput) (map[string]any, []string) {
 		in.Limit = 25
 		add("limit", &in.Limit, false)
 		add("starred_only", &in.StarredOnly, false)
+		add("start_poll_test", &in.StartPollTest, false)
 	case "whatsapp_create_event":
 		add("title", &in.EventTitle, true)
 		add("starts_at", &in.EventStart, true)

@@ -55,12 +55,66 @@ func (d *whatsappDevice) observeLiveTimer(ctx context.Context, e *events.Message
 		_ = d.rememberChatTimer(ctx, e.Info.Chat, p.GetEphemeralExpiration(), at)
 		return
 	}
+	// A primary phone can send its current setting separately from a setting
+	// change. Use the original setting time, not the later delivery time.
+	if p.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SYNC_RESPONSE {
+		if d.validPrimaryTimerSync(ctx, e, p) {
+			_ = d.rememberChatTimer(ctx, e.Info.Chat, p.GetEphemeralExpiration(), time.Unix(p.GetEphemeralSettingTimestamp(), 0))
+		}
+		return
+	}
 	// A timestamped, explicit expiration can establish an updated timer. An omitted
 	// expiration on an individual message cannot establish its absence.
 	c := actionPayloadContext(e.Message)
 	if c != nil && c.Expiration != nil && c.EphemeralSettingTimestamp != nil && (c.GetExpiration() > 0 || d.ownExplicitTimerOff(e, c)) {
 		_ = d.rememberChatTimer(ctx, e.Info.Chat, c.GetExpiration(), time.Unix(c.GetEphemeralSettingTimestamp(), 0))
 	}
+}
+
+func (d *whatsappDevice) validPrimaryTimerSync(ctx context.Context, e *events.Message, p *waE2E.ProtocolMessage) bool {
+	if p.EphemeralExpiration == nil || p.EphemeralSettingTimestamp == nil ||
+		(p.GetDisappearingMode() != nil && (p.GetDisappearingMode().Trigger == nil || p.GetDisappearingMode().GetTrigger() != waE2E.DisappearingMode_CHAT_SETTING)) ||
+		e.Info.IsGroup || !e.Info.IsFromMe || e.Info.Sender.Device != 0 ||
+		e.IsEphemeral || e.IsViewOnce || e.IsViewOnceV2 || e.IsViewOnceV2Extension ||
+		e.IsBotInvoke || e.IsGroupMentioned || e.IsSpoiler || e.IsEdit || e.Info.Edit != types.EditAttributeEmpty {
+		return false
+	}
+	// A sync can arrive later than the corresponding setting change.
+	// Evidence dated after the event cannot establish when the timer changed.
+	if e.Info.Timestamp.IsZero() || time.Unix(p.GetEphemeralSettingTimestamp(), 0).After(e.Info.Timestamp.Add(time.Minute)) {
+		return false
+	}
+	self := d.self.Load()
+	sender, chat := e.Info.Sender.ToNonAD(), e.Info.Chat.ToNonAD()
+	if self == nil || !directJID(sender) || (sender != self.jid && sender != self.lid) || chat == self.jid || chat == self.lid {
+		return false
+	}
+	// An optional target must agree with the outer chat. Never apply a
+	// chat-scoped timer from a self-chat envelope with an ambiguous target.
+	targets := []string{p.GetKey().GetRemoteJID()}
+	if meta := e.Info.DeviceSentMeta; meta != nil {
+		targets = append(targets, meta.DestinationJID)
+	}
+	for _, target := range targets {
+		if target == "" {
+			continue
+		}
+		j, err := types.ParseJID(target)
+		if err != nil || !directJID(j) || j.ToNonAD() == self.jid || j.ToNonAD() == self.lid {
+			return false
+		}
+		if j.ToNonAD() == chat {
+			continue
+		}
+		if d.directory == nil {
+			return false
+		}
+		alt, err := d.knownAlternate(ctx, chat)
+		if err != nil || alt != j.ToNonAD() {
+			return false
+		}
+	}
+	return true
 }
 
 // Only our own live device can supply an explicit zero in an ordinary
@@ -92,7 +146,15 @@ func (d *whatsappDevice) directChatTimer(ctx context.Context, j types.JID) (seco
 	}
 	other := j
 	if d.directory != nil {
-		if alt, e := d.directory.alternate(ctx, j); e == nil && directJID(alt) {
+		alt, err := d.knownAlternate(ctx, j.ToNonAD())
+		if err != nil {
+			// A newer active timer may be stored under the alternate address.
+			return 0, false, err
+		}
+		if !alt.IsEmpty() {
+			if self := d.self.Load(); self != nil && (d.chatJID(j) == self.jid) != (d.chatJID(alt) == self.jid) {
+				return 0, false, unavailable
+			}
 			other = alt
 		}
 	}
