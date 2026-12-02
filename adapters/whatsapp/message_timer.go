@@ -16,7 +16,7 @@ import (
 
 // Persist only a link-specific HMAC of the address, the setting, and its clock.
 func (d *whatsappDevice) rememberChatTimer(ctx context.Context, j types.JID, seconds uint32, at time.Time) error {
-	return d.writeChatTimer(ctx, d.archive.db, j, int64(seconds), at)
+	return d.archive.withTimerWrite(func() error { return d.writeChatTimer(ctx, d.archive.db, j, int64(seconds), at) })
 }
 
 func (d *whatsappDevice) observeLiveTimer(ctx context.Context, e *events.Message) {
@@ -129,7 +129,13 @@ func actionPayloadContext(m *waE2E.Message) *waE2E.ContextInfo {
 	}
 	return nil
 }
-func (d *whatsappDevice) directChatTimer(ctx context.Context, j types.JID) (seconds uint32, known bool, err error) {
+func (d *whatsappDevice) directChatTimer(ctx context.Context, j types.JID) (uint32, bool, error) {
+	return d.directChatTimerAt(ctx, j, d.archive.now())
+}
+
+// A later transition to off cannot authorize retaining a delayed outgoing
+// message. A currently active or unsupported setting still protects it.
+func (d *whatsappDevice) directChatTimerAt(ctx context.Context, j types.JID, at time.Time) (seconds uint32, known bool, err error) {
 
 	other := j
 	if d.directory != nil {
@@ -145,9 +151,13 @@ func (d *whatsappDevice) directChatTimer(ctx context.Context, j types.JID) (seco
 			other = alt
 		}
 	}
+	version := d.archive.timers.version.Load()
+	if version%2 != 0 {
+		return 0, false, unavailable
+	}
 	var recorded sql.NullInt64
-	err = d.readChatTimer(ctx, j, other, &recorded)
-	if err != nil || recorded.Int64 < 0 || recorded.Int64 >= unsupportedChatTimer {
+	err = d.readChatTimer(ctx, j, other, at, &recorded)
+	if err != nil || version != d.archive.timers.version.Load() || (!recorded.Valid && d.archive.timers.cutoff.Load() != 0) || recorded.Int64 < 0 || recorded.Int64 >= unsupportedChatTimer {
 		return 0, false, unavailable
 	}
 	return uint32(recorded.Int64), recorded.Valid, nil
@@ -297,16 +307,23 @@ func (d *whatsappDevice) skipUncertainOutgoing(ctx context.Context, e *events.Me
 	}
 	j := d.chatJID(e.Info.Chat)
 	if directJID(j) {
-		seconds, known, err := d.directChatTimer(ctx, j)
+		if e.Info.Timestamp.IsZero() || e.Info.Timestamp.After(d.archive.now().Add(time.Minute)) {
+			return true
+		}
+		seconds, known, err := d.directChatTimerAt(ctx, j, e.Info.Timestamp)
 		if err != nil || seconds > 0 {
 			return true
 		}
 		return !known && !d.phoneMessageExplicitlyNonDisappearing(ctx, e)
 	}
 	if j.Server == types.GroupServer {
+		version := d.archive.timers.version.Load()
+		if version%2 != 0 {
+			return true
+		}
 		var seconds uint32
 		err := d.archive.db.QueryRowContext(ctx, "SELECT seconds FROM chat_timers WHERE chat=?", d.archive.mac("timer", j.String())).Scan(&seconds)
-		return (err != nil && !errors.Is(err, sql.ErrNoRows)) || seconds > 0
+		return version != d.archive.timers.version.Load() || (err != nil && (d.archive.timers.cutoff.Load() != 0 || !errors.Is(err, sql.ErrNoRows))) || seconds > 0
 	}
 	return false
 }

@@ -14,7 +14,7 @@ import (
 const unsupportedChatTimer int64 = 1 << 32
 
 func (d *whatsappDevice) rememberUnsupportedChatTimer(ctx context.Context, j types.JID, at time.Time) error {
-	return d.writeChatTimer(ctx, d.archive.db, j, unsupportedChatTimer, at)
+	return d.archive.withTimerWrite(func() error { return d.writeChatTimer(ctx, d.archive.db, j, unsupportedChatTimer, at) })
 }
 
 type timerWriter interface {
@@ -29,6 +29,10 @@ func (d *whatsappDevice) writeChatTimer(ctx context.Context, db timerWriter, j t
 	if (!directJID(j) && j.Server != types.GroupServer) || j.User == "" || at.Before(time.Unix(1, 0)) || at.After(d.archive.now().Add(time.Minute)) {
 		return nil
 	}
+	if cutoff := d.archive.timers.cutoff.Load(); cutoff != 0 && at.UnixMilli() <= cutoff {
+		// Do not repopulate cleared clocks from an old pairing or late packet.
+		return nil
+	}
 	_, err := db.ExecContext(ctx, `INSERT INTO chat_timers(chat,seconds,changed) VALUES(?,?,?)
 		ON CONFLICT(chat) DO UPDATE SET seconds=excluded.seconds,changed=excluded.changed
 		WHERE excluded.changed>chat_timers.changed OR (excluded.changed=chat_timers.changed AND excluded.seconds>chat_timers.seconds)`,
@@ -39,7 +43,7 @@ func (d *whatsappDevice) writeChatTimer(ctx context.Context, db timerWriter, j t
 // Consult both clocks when WhatsApp reported one chat under two addresses.
 // The SDK directory can supply the pair, or the authenticated conversation
 // can supply it. Inconsistent or re-bound pairs yield no usable clock.
-func (d *whatsappDevice) readChatTimer(ctx context.Context, native, sdkAlternate types.JID, seconds *sql.NullInt64) error {
+func (d *whatsappDevice) readChatTimer(ctx context.Context, native, sdkAlternate types.JID, at time.Time, seconds *sql.NullInt64) error {
 	return d.archive.db.QueryRowContext(ctx, `
 		WITH candidate AS (
 			SELECT ?1 AS native, COALESCE(NULLIF(?2,?1), link.peer, ?1) AS other, link.peer AS peer
@@ -47,11 +51,12 @@ func (d *whatsappDevice) readChatTimer(ctx context.Context, native, sdkAlternate
 		)
 		SELECT CASE WHEN (candidate.peer IS NULL AND reverse.peer IS NULL)
 			OR (candidate.peer=other AND other!='' AND reverse.peer=native)
-			THEN (SELECT seconds FROM chat_timers WHERE chat IN (native,other)
+			THEN (SELECT CASE WHEN seconds=0 AND changed>?4 THEN ?3 ELSE seconds END
+				FROM chat_timers WHERE chat IN (native,other)
 				ORDER BY changed DESC,seconds DESC LIMIT 1)
 			ELSE ?3 END
 		FROM candidate LEFT JOIN chat_timer_peers reverse ON reverse.chat=other`,
-		d.timerKey(native), d.timerKey(sdkAlternate), unsupportedChatTimer).Scan(seconds)
+		d.timerKey(native), d.timerKey(sdkAlternate), unsupportedChatTimer, at.UnixMilli()).Scan(seconds)
 }
 
 // A contradictory bundle must never leave an older “off” clock usable
@@ -91,6 +96,9 @@ func (d *whatsappDevice) writeConversationTimer(ctx context.Context, tx *sql.Tx,
 		// cannot safely set a native outgoing expiry or clear protection.
 		seconds, at = unsupportedChatTimer, d.archive.now()
 	}
+	if cutoff := d.archive.timers.cutoff.Load(); cutoff != 0 && at.UnixMilli() <= cutoff {
+		return nil
+	}
 	if directJID(j) && !alt.IsEmpty() && !snapshotPhoneAddress(j.String(), j.Server).IsEmpty() &&
 		!snapshotPhoneAddress(alt.String(), alt.Server).IsEmpty() && alt.Server != j.Server && directJID(alt) && d.chatJID(alt) != d.chatJID(j) {
 		// The caller supplies only a pair verified for this exact conversation.
@@ -109,12 +117,15 @@ func (d *whatsappDevice) observeConversationTimer(ctx context.Context, c *waHist
 	if c == nil || c.EphemeralExpiration == nil && c.GetAfterReadDuration() == 0 {
 		return
 	}
-	tx, err := d.archive.db.BeginTx(ctx, nil)
-	if err != nil {
-		return
-	}
-	defer tx.Rollback()
-	if d.writeConversationTimer(ctx, tx, c, alt) == nil {
-		_ = tx.Commit()
-	}
+	_ = d.archive.withTimerWrite(func() error {
+		tx, err := d.archive.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err = d.writeConversationTimer(ctx, tx, c, alt); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
 }

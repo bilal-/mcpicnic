@@ -7,6 +7,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 )
 
 func TestPairingAndHistoricalTimerEvidence(t *testing.T) {
@@ -146,5 +147,32 @@ func TestSnapshotTimerPeerConflictStaysUnknown(t *testing.T) {
 		if _, known, err := d.directChatTimer(t.Context(), peer); known || err == nil {
 			t.Fatalf("conflicting timer alias %s considered usable", peer)
 		}
+	}
+}
+
+func TestDelayedPhonePollCannotUseALaterOffClock(t *testing.T) {
+	d, dir := directoryFixture(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	d.archive.now = func() time.Time { return now }
+	e := &events.Message{
+		Info:    types.MessageInfo{Timestamp: now.Add(-time.Hour), MessageSource: types.MessageSource{Chat: dir.pn, Sender: d.self.Load().jid, IsFromMe: true}},
+		Message: &waE2E.Message{PollCreationMessageV3: &waE2E.PollCreationMessage{Name: new("Synthetic poll")}},
+	}
+	if err := d.rememberChatTimer(ctx, dir.lid, 0, now); err != nil {
+		t.Fatal(err)
+	}
+	if !d.skipUncertainOutgoing(ctx, e) {
+		t.Fatal("delayed poll admitted with later off clock")
+	}
+	e.Info.Timestamp = now
+	if d.skipUncertainOutgoing(ctx, e) {
+		t.Fatal("contemporaneous poll excluded despite eligible off clock")
+	}
+	if err := d.rememberChatTimer(ctx, dir.lid, 86400, now); err != nil {
+		t.Fatal(err)
+	}
+	if !d.skipUncertainOutgoing(ctx, e) {
+		t.Fatal("active timer lost same-clock tie")
 	}
 }

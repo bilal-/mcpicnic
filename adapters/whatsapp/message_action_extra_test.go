@@ -162,6 +162,7 @@ func TestNativeTimerStateRetentionAndRetry(t *testing.T) {
 	if err = d.rememberChatTimer(ctx, p.pn, 0, now); err != nil {
 		t.Fatal(err)
 	}
+	ev.Info.Timestamp = now
 	if d.skipUncertainOutgoing(ctx, ev) {
 		t.Fatal("explicitly non-disappearing echo discarded")
 	}

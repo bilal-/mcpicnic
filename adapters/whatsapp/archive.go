@@ -28,6 +28,7 @@ const (
 )
 
 type archive struct {
+	timers timerFence
 	dir    string
 	db     *sql.DB
 	secret []byte
@@ -55,6 +56,7 @@ func (a *archive) init(ctx context.Context) error {
 CREATE INDEX IF NOT EXISTS owner_history_by_chat ON owner_history(chat,kind);
 CREATE INDEX IF NOT EXISTS owner_history_by_expiry ON owner_history(expires);
 CREATE TABLE IF NOT EXISTS chat_timers(chat TEXT PRIMARY KEY, seconds INTEGER NOT NULL, changed INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS timer_recovery(id INTEGER PRIMARY KEY CHECK(id=1),cutoff INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS chat_timer_peers(chat TEXT PRIMARY KEY, peer TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1),secret BLOB NOT NULL,active INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS feed_actions(k TEXT PRIMARY KEY, intent TEXT NOT NULL, result TEXT NOT NULL, created INTEGER NOT NULL);
@@ -78,6 +80,9 @@ CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1),secret BL
 	}
 	if len(a.secret) != 32 {
 		return errors.New("invalid private operation state")
+	}
+	if err := a.restoreTimerClocks(ctx); err != nil {
+		return err
 	}
 	a.active.Store(active)
 	if err := a.initReceipts(ctx); err != nil {

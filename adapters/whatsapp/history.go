@@ -699,7 +699,7 @@ func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.His
 		conflict := altID != "" && (s.conflictingHistoryPeer(id, altID) || s.conflictingHistoryPeer(altID, id))
 		ambiguous := hasMapping && altID == ""
 		if ambiguous || conflict {
-			_ = d.invalidateTimerPair(context.Background(), d.archive.db, jid, alt)
+			_ = d.archive.withTimerWrite(func() error { return d.invalidateTimerPair(context.Background(), d.archive.db, jid, alt) })
 		}
 		if (ambiguous && (prior.alternate != "" || s.aliases[id] != "")) || conflict {
 			// Existing content cannot safely be returned through a re-bound

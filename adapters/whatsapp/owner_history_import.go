@@ -143,6 +143,14 @@ func (d *whatsappDevice) importOwnerChunk(ctx context.Context, p *pairingHistory
 	if !d.ownerImportEnabled() || !d.archive.now().Before(p.until) || p.ctx.Err() != nil || ctx.Err() != nil || p.ownerBlocks.all {
 		return nil
 	}
+	bearing, protective := pairingClockEvidence(blob)
+	if bearing {
+		return d.archive.withTimerBatch(&protective, func() error { return d.importOwnerRows(ctx, p, blob, &protective) })
+	}
+	return d.importOwnerRows(ctx, p, blob, &protective)
+}
+
+func (d *whatsappDevice) importOwnerRows(ctx context.Context, p *pairingHistoryOffers, blob *waHistorySync.HistorySync, protective *bool) (err error) {
 	box, err := d.archive.ownerCipher(true)
 	if err != nil {
 		return err
@@ -154,7 +162,7 @@ func (d *whatsappDevice) importOwnerChunk(ctx context.Context, p *pairingHistory
 	defer tx.Rollback()
 	pairs := snapshotPairs(blob)
 	now := d.archive.now()
-	writer := ownerHistoryWriter{ctx: ctx, tx: tx, box: box, d: d, blocks: &p.ownerBlocks, now: now, days: d.ownerHistoryPolicy.Load().TextDays}
+	writer := ownerHistoryWriter{protective: protective, ctx: ctx, tx: tx, box: box, d: d, blocks: &p.ownerBlocks, now: now, days: d.ownerHistoryPolicy.Load().TextDays}
 	defer func() {
 		// If a known privacy/deletion signal could not commit, do not leave the
 		// previous readable version behind after a disconnect or failed chunk.
@@ -202,6 +210,7 @@ func (d *whatsappDevice) importOwnerChunk(ctx context.Context, p *pairingHistory
 }
 
 type ownerHistoryWriter struct {
+	protective     *bool
 	privacyChanged bool
 	ctx            context.Context
 	tx             *sql.Tx
@@ -241,6 +250,7 @@ func (w *ownerHistoryWriter) conversation(c *waHistorySync.Conversation, j, alte
 			return err
 		}
 		if ambiguous {
+			*w.protective = true
 			if err := w.d.invalidateTimerPair(w.ctx, w.tx, j, alternate); err != nil {
 				return err
 			}
@@ -306,6 +316,9 @@ func (w *ownerHistoryWriter) conversation(c *waHistorySync.Conversation, j, alte
 	}
 	if alt == "" {
 		alt = priorPeer
+	}
+	if c.EphemeralExpiration != nil && !alternate.IsEmpty() {
+		*w.protective = true
 	}
 	if err = w.d.writeConversationTimer(w.ctx, w.tx, c, alternate); err != nil {
 		return err
