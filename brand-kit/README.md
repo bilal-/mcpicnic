@@ -20,11 +20,11 @@ Miambi Consulting LLC owns the MCPicnic brand. It operates as [Miambi](https://m
 
 | Token | Hex | Role | Light Contrast | Dark Contrast |
 | --- | --- | --- | --- | --- |
-| **Charcoal** (`--mp-charcoal`) | `#1E1D1B` | Primary ink, light-mode mark/wordmark, dark canvas | `14.4:1` on Parchment | — |
-| **Parchment** (`--mp-parchment`) | `#F2ECE0` | Primary paper canvas, dark-mode mark/wordmark | — | `14.4:1` on Charcoal |
-| **Vermilion** (`--mp-vermilion`) | `#D94126` | Active patch plug, scoped-access signal, accent | `3.9:1` on Parchment | `3.7:1` on Charcoal |
+| **Charcoal** (`--mp-charcoal`) | `#1E1D1B` | Primary ink, light-mode mark/wordmark, dark canvas | `14.3:1` on Parchment | — |
+| **Parchment** (`--mp-parchment`) | `#F2ECE0` | Primary paper canvas, dark-mode mark/wordmark | — | `14.3:1` on Charcoal |
+| **Vermilion** (`--mp-vermilion`) | `#D94126` | Active patch plug, scoped-access signal, accent | `3.8:1` on Parchment | `3.8:1` on Charcoal |
 | **Warm Slate** (`--mp-fg-muted`) | `#5C5852` | Secondary copy on light surfaces | `6.0:1` on Parchment | — |
-| **Warm Stone** (`--mp-fg-muted` dark) | `#A9A295` | Secondary copy on dark surfaces | — | `6.8:1` on Charcoal |
+| **Warm Stone** (`--mp-fg-muted` dark) | `#A9A295` | Secondary copy on dark surfaces | — | `6.6:1` on Charcoal |
 
 ---
 
@@ -61,6 +61,8 @@ Miambi Consulting LLC owns the MCPicnic brand. It operates as [Miambi](https://m
 ```
 
 ### Adaptive GitHub README Header
+
+Use these relative paths in the repository-root README.
 
 ```html
 <picture>

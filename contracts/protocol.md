@@ -1,10 +1,10 @@
 # Adapter protocol, draft 2
 
-This contract defines what an adapter must do regardless of its implementation language. The hub exposes MCP to assistants and calls inbox adapters internally. The draft leaves the internal process transport open. A Rust implementation and a Go implementation must produce the same observable behavior.
+This contract defines what an adapter must do regardless of its implementation language. The hub exposes MCP to assistants and routes operations to app adapters. WhatsApp is the current messaging adapter. The draft leaves the internal process transport open. A Rust implementation and a Go implementation must produce the same observable behavior.
 
 ## Registration and compatibility
 
-Validate each manifest against [manifest.schema.json](manifest.schema.json) before loading it. An inbox declares its pairing methods, capability catalog, and the capabilities each operation requires. An assistant declares its transport, setup documentation, and the operations it can expose. The hub rejects duplicate adapter IDs and unsupported contract versions. Packaging, release versions, and the negotiated MCP protocol version are independent of this contract version. Draft 2 changes the inbox manifest and permission identifiers. Reject unsupported versions explicitly. The published draft 1 examples are design artifacts. Any experimental grants that used its bare `read` or `write` values require fresh consent to the corresponding draft 2 capabilities.
+Validate each manifest against [manifest.schema.json](manifest.schema.json) before loading it. An inbox declares its pairing methods, capability catalog, and the capabilities each operation requires. An assistant declares its transport, setup documentation, and the operations it can expose. A loader must reject duplicate adapter IDs and unsupported contract versions. The current hub uses an operator-reviewed static registry. Its manifest and capability checks run with `uv run contracts/check.py`. Packaging, release versions, and the negotiated MCP protocol version are independent of this contract version. Draft 2 changes the inbox manifest and permission identifiers. Reject unsupported versions explicitly. The published draft 1 examples are design artifacts. Any experimental grants that used its bare `read` or `write` values require fresh consent to the corresponding draft 2 capabilities.
 
 Registrations are operator-controlled. A manifest is descriptive metadata. Installing an adapter that handles credentials requires an explicit operator decision. Granting an assistant access cannot install code.
 
@@ -16,7 +16,7 @@ An app may declare `coverage` in its manifest. Each feature has an app-local ID,
 
 ## Identity and capabilities
 
-A **connection** is one user's paired inbox account. A **grant** binds one user's assistant authorization to permissions on one or more of that user's connections. Two logins to the same assistant product may have separate grants. If the assistant vendor shares one authorization across multiple bots, the UI must describe that account-level scope.
+A **connection** is one member’s linked account on one app. A **grant** binds one user's assistant authorization to permissions on one or more of that user's connections. Two logins to the same assistant product may have separate grants. If the assistant vendor shares one authorization across multiple bots, the UI must describe that account-level scope.
 
 ### Capability registration
 
@@ -34,7 +34,7 @@ The inbox manifest maps each tool name to **all** the capability IDs required to
 | read_thread | `messaging.read` | Return a page of messages for one conversation in one inbox. |
 | send_message | `messaging.send` | Send one text message to a known conversation. Require a caller-provided idempotency key. |
 
-For example, two future products might each offer a mutation. A WhatsApp reaction tool could require `whatsapp.react`, while a calendar's event-cancellation tool could require `calendar.cancel_event`. Each would have its own user-facing explanation, registered tool definition, and explicit grant on the relevant connection. Neither authority follows from `messaging.send`. These product extensions illustrate the contract only.
+The installed WhatsApp adapter requires `messaging.read`, `messaging.send` and `whatsapp.react` to set or remove a reaction. A future calendar adapter could define `calendar.cancel_event` for event cancellation. Each operation declares the exact permissions required on the selected connection.
 
 ### Consent, enforcement, and upgrades
 

@@ -4,7 +4,7 @@ This is the acceptance contract for the personal WhatsApp linked-device adapter.
 
 ## What to test in Claude
 
-Use a connected personal WhatsApp account. Reauthorize the assistant to choose the new permissions. **Select all available actions** includes actions that send, publish, edit, delete and manage accounts or groups. Reading history alone only needs **Retrieve WhatsApp history**. Each grant belongs to one member and the chosen accounts. Call `list_inboxes` with `include_coverage: true` for installed features and allowed operations on each account.
+Use a connected personal WhatsApp account. Reauthorize the assistant to choose the new permissions. **Select all** includes actions that send, publish, edit, delete and manage accounts or groups. The dedicated text-history tools require **Retrieve WhatsApp history**. To use the usual chat list, search and conversation tools for history, also grant ordinary message reading. Poll recovery has additional requirements below. Each grant belongs to one member and the chosen accounts. Call `list_inboxes` with `include_coverage: true` for installed features and allowed operations on each account.
 
 | Ask the assistant | Operations and expected result |
 | --- | --- |
@@ -27,14 +27,18 @@ For a phone-sent poll, open the rich-item watch for that contact first. The watc
 
 **Diagnosing a missed phone poll.** An ordinary empty watch with `outgoing_retention: "requires_timer_evidence"` establishes only that the adapter lacks a confirmed timer for that chat. On request, start a five-minute test by calling `whatsapp_list_message_items` on a direct chat with `start_poll_test: true`. Read back the exact generated title, both options and the expiry. The tester sends that poll from the primary phone to the same chat. Check the same tool and grant again before expiry, omitting the start flag. `captured` confirms ingestion. `excluded_unknown_timer` confirms receipt and the timer exclusion for that test. `awaiting` means the test has no conclusive match. WhatsApp can withhold a handset event, and privacy-protected inputs do not provide a diagnostic result. Other polls do not affect the test.
 
-When a poll was excluded, repeating the watch can only report the earlier decision. With history and rich-item access, look for a later, known message in the same chat. Pass its `message_id` to `whatsapp_request_history_items`, then call `whatsapp_list_message_items`. WhatsApp pages backward from that message. If the exact outgoing poll appears, use its returned ID for poll results or a receipt check. A receipt watch may start with unknown status. You can also pass the time immediately after the poll as `anchor_after` (RFC 3339). The adapter looks for a known later message in that same chat. If it finds none, it returns `anchor_status: "unavailable"` and sends no history request to the phone. After a watch expires, an authorized history request can resolve the same chat from saved pairing history or, when the grant includes contact access, from the linked account’s contacts.
+To recover an excluded poll, call `whatsapp_request_history_items` with the conversation ID and `anchor_after` set to the time the poll was sent (RFC 3339). This requires `messaging.read`, `whatsapp.history_read` and `whatsapp.message_items_read` on that account. WhatsApp pages backward, so MCPicnic looks for an eligible later message in that chat. You can also supply a known later rich item’s `message_id`. With `anchor_after` and no eligible starting message, the tool returns `request_scope: "none"` and `anchor_status: "unavailable"`. It sends no phone request. Without a time constraint or a known message, the tool can fall back to an account-wide snapshot.
+
+After a watch expires, the history request can recover the same chat ID from an unexpired saved pairing entry or, with `whatsapp.contacts_read`, from a matching named contact on the linked account. After history arrives, call `whatsapp_list_message_items` for the same chat. If the poll appears, use its returned ID with `whatsapp_poll_results` (also grant `whatsapp.poll_read`) or `get_message_receipt` (also grant `whatsapp.receipts_read`). A receipt watch can return `unknown` until it observes a receipt.
 
 An authenticated phone-sent poll or extended text can explicitly declare zero expiration for that item even when the account lacks the chat’s timer setting. The adapter accepts that evidence for the individual eligible item. A missing duration supplies no evidence. An opted-in pairing import or authorized chat history response can also provide a dated timer for the conversation. The handset determines which fields and messages it sends; previously discarded live items can only be recovered from another eligible source.
 
 A call or Status snapshot now gives the start time and deadline for its current attempt. Checking the same attempt keeps the original deadline. Starting after the ten-minute observation expires creates a new window. Earlier call-log records delivered during an explicit historical call watch can appear while the requested phone bundle is still pending.
 
 
-The November 30 pilot retest used Claude with a read-only WhatsApp grant. The following outcomes are from that account.
+## Pilot verification
+
+These are observations from one pilot account using Claude with a read-only grant. The November 30, 2026 checks covered the following features.
 
 | Live check | Outcome |
 | --- | --- |
@@ -42,7 +46,11 @@ The November 30 pilot retest used Claude with a read-only WhatsApp grant. The fo
 | Account-wide chat list | The phone history page remained empty while the known group was readable. |
 | Earlier calls and Status | The requests remained pending or timed out. No historical call record or Status item was verified. |
 | Community roster, join requests and group invite link | WhatsApp refused each lookup. The response did not identify the account’s role. |
-| Poll tally, delivery/read receipts and online presence | No matching live example was available. |
+| Poll tally, delivery/read receipts and online presence | No matching live example was available during this check. |
+
+**December 1–2, 2026.** The linked device received a matching test poll sent from the phone. The adapter reported `excluded_unknown_timer` and discarded the payload. After deployment, a fresh read-only historical lookup resolved the same chat ID. With no eligible message later than the poll, it returned `anchor_status: "unavailable"` and sent no request to WhatsApp. The subsequent item list omitted the poll. Poll results and receipts for that poll were never queried because there was no returned message ID. Synthetic tests cover both operations with an eligible poll.
+
+### Reading the history response
 
 
 The ordinary chat list, message search and thread read can also return phone history when that account grants both message reading and phone history. Their inputs stay the same. For an older conversation, a client can pass `cursor: "phone:"` to any of these three tools to go directly to the phone, even if it has cached an earlier tool list. Otherwise it gets indexed results first, followed by available phone results. Follow `next_cursor` for more. A pending, timed-out or failed phone request is reported in `history_note`. An empty partial snapshot cannot establish that there are no earlier messages.
@@ -85,7 +93,7 @@ In MCPicnic, an acknowledged direct-chat request that times out can use the othe
 
 ## Optional pairing history
 
-Before scanning a new QR, the account owner can save eligible chats that WhatsApp delivers during pairing. The default is off. Choosing the chat list saves names, chat identifiers and eligible message references for finding earlier messages. Searchable text is a separate choice of 7 or 30 days from the message timestamp. Each account can hold up to 1,000 imported chats for 30 days from import and up to 1,000 imported texts. WhatsApp chooses the chats and date range it transfers. Completed imports survive a restart. A restart during pairing can interrupt a transfer before it is saved. Enabling this option for one account grants no assistant access.
+Before scanning a new QR, the account owner can save eligible chats that WhatsApp delivers during pairing. Both storage choices start off. When the owner enables searchable text, the preselected window is 30 days. Choosing the chat list saves names, chat identifiers and eligible message references for finding earlier messages. Searchable text is a separate choice of 7 or 30 days from the message timestamp. Each account can hold up to 1,000 imported chats for 30 days from import and up to 1,000 imported texts. WhatsApp chooses the chats and date range it transfers. Completed imports survive a restart. A restart during pairing can interrupt a transfer before it is saved. Enabling this option for one account grants no assistant access.
 
 An assistant with phone-history access on that account can list, search and read the eligible import after an adapter restart. In Claude, grant both ordinary message and phone-history access to use the usual chat/search tools. The owner can erase the pairing import and keep the account linked. Unlinking deletes the local account state. See [privacy and retention](../PRIVACY.md).
 

@@ -4,11 +4,11 @@ This single-owner deployment gives you the same OAuth and MCP runtime as the hos
 
 ## 1. Start the WhatsApp adapter
 
-Follow the [Go adapter guide](../../adapters/whatsapp/README.md). Use a persistent encrypted volume and keep the service on loopback. Route an HTTPS hostname to it through a tunnel or reverse proxy. The service requires a random bearer secret of at least 32 characters. Set the same value on the Worker in step 3. Keep the adapter hostname separate from your MCP server hostname.
+Follow the [Go adapter guide](../../adapters/whatsapp/README.md). Use a persistent encrypted volume and keep the service on loopback. Route an HTTPS hostname to it through a tunnel or reverse proxy. The service requires a random bearer secret of at least 32 bytes. Set the same value on the Worker in step 3. Keep the adapter hostname separate from your MCP server hostname.
 
 ## 2. Prepare the Worker and database
 
-From this directory, use an account with Cloudflare Workers and D1 enabled.
+From `deploy/reference`, use Node.js 22 or later, npm and an account with Cloudflare Workers and D1 enabled.
 
 ```sh
 npm ci
@@ -41,7 +41,7 @@ Visit the Worker origin, sign in with your operator key, name the account and sc
 - With no credential, `POST /mcp` returns 401 and a protected-resource metadata URL. Try the full connection using a real Claude connector.
 - Ask Claude which accounts it can access. To try sending, select your own “Message yourself” conversation explicitly. Only select read/send when you intend to grant the corresponding capability.
 - A lost refresh response may require reconnecting. Concurrent exchanges that see the same current token have one winner. Reusing a spent token later invalidates its authorization. Restart from Connect in Claude to issue a new grant.
-- Before scanning a new QR, choose whether to keep the delivered chat list and optionally 7 or 30 days of text. Existing accounts default to off. Use **Turn off and erase pairing history** to remove that import while keeping the account linked.
+- Before scanning a new QR, choose whether to keep the delivered chat list and searchable text. Both start off. Turning on searchable text preselects 30 days and also offers 7 days. Existing connections keep their pairing choice. Use **Turn off and erase pairing history** to remove that import while keeping the account linked.
 - Use **Revoke access** to end one assistant authorization. Use **Unlink** to remove the WhatsApp session and its local account data. If the provider cannot confirm the unlink, remove the linked device in WhatsApp.
 - The operator session expires after eight hours. Rotating the operator key prevents future sign-ins with the old key. To invalidate existing operator sessions too, delete the rows in `owner_sessions`. Assistant tokens have their own revocation lifecycle.
 - Treat D1 and the WhatsApp volume as private. For the current text history bounds, device behavior and deletion details, see the [adapter guide](../../adapters/whatsapp/README.md) and [privacy statement](../../PRIVACY.md).
