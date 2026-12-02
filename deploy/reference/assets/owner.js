@@ -196,11 +196,20 @@ on('logout', 'click', async () => {
   await api('/owner/sign-out', 'POST');
   location.replace('/');
 });
+function updateHistoryWindow() {
+  const includeText = el('history-choice').value === 'text';
+  el('history-window').hidden = !includeText;
+  el('history-days').disabled = !includeText;
+  if (!includeText) el('history-days').value = '30';
+}
+el('history-choice').addEventListener('change', updateHistoryWindow);
+updateHistoryWindow();
 on('pair', 'submit', async () => {
   const choice = el('history-choice').value;
-  const history = { catalogue: choice !== 'off', text_days: choice === 'off' ? 0 : Number(choice) };
+  const history = { catalogue: choice !== 'off', text_days: choice === 'text' ? Number(el('history-days').value) : 0 };
   const pairing = await api('/manage/pairings', 'POST', { label: el('label').value, history });
   el('history-choice').value = 'off';
+  updateHistoryWindow();
   await renderAttempt(pairing);
 });
 on('cancel', 'click', async () => {

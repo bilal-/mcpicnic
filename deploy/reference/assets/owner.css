@@ -37,7 +37,7 @@ li {
 fieldset {
   margin: 0.75rem 0;
 }
-fieldset label {
+fieldset label:not([hidden]) {
   display: block;
   padding: 0.25rem;
 }
