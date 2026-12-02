@@ -5,7 +5,7 @@
   <img src="brand-kit/raster/social/mcpicnic-readme-header-light@2x.png" alt="MCPicnic" width="960">
 </picture>
 
-MCPicnic is an open-source hub for connecting assistants to your apps through one Model Context Protocol (MCP) endpoint. Pair an app account once, then choose which accounts and actions each assistant can access. You can revoke an assistant while keeping the app paired.
+MCPicnic is an open-source hub for connecting assistants to your apps through one Model Context Protocol (MCP) endpoint. Pair an app account once, then choose which accounts and actions each assistant can access. In **Assistant access**, you can edit permissions for each shared account or revoke an assistant while keeping the app paired.
 
 ## Try WhatsApp with Claude
 

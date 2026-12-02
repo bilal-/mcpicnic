@@ -46,3 +46,5 @@ Visit the Worker origin, sign in with your operator key, name the account and sc
 - Use **Revoke access** to end one assistant authorization. Use **Unlink** to remove the WhatsApp session and its local account data. If the provider cannot confirm the unlink, remove the linked device in WhatsApp.
 - The operator session expires after eight hours. Rotating the operator key prevents future sign-ins with the old key. To invalidate existing operator sessions too, delete the rows in `owner_sessions`. Assistant tokens have their own revocation lifecycle.
 - Treat D1 and the WhatsApp volume as private. For the current text history bounds, device behavior and deletion details, see the [adapter guide](../../adapters/whatsapp/README.md) and [privacy statement](../../PRIVACY.md).
+
+Under **Assistants**, use **Edit permissions** beside a shared account to change allowed actions. Clearing all permissions hides that account from the assistant. **Revoke access** ends the entire grant.

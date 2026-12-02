@@ -6,7 +6,7 @@ The personal WhatsApp adapter works as a linked device. To check what Claude can
 
 Call `list_inboxes` with `{"include_coverage":true}`. For each account, `operations` describes the feature and `allowed_operations` shows which tools Claude can use on that account. A grant applies only to the member and connections selected at consent.
 
-For a read-only test, choose **Read only** where offered or select individual permissions. **Select all** also enables available send, publish, edit, delete and account-management actions. To use the standard chat list, search and conversation tools for earlier messages, grant ordinary message reading and **Retrieve WhatsApp history**. Reauthorize to change permissions.
+For a read-only test, choose **Read only** where offered or select individual permissions. **Select all** also enables available send, publish, edit, delete and account-management actions. To use the standard chat list, search and conversation tools for earlier messages, grant ordinary message reading and **Retrieve WhatsApp history**. To change a shared account later, open **Assistant access**, choose **Edit permissions** beside the account, and save your choices.
 
 | Ask the assistant | Operations and expected result |
 | --- | --- |

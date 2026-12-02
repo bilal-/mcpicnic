@@ -1265,3 +1265,48 @@ test('a requested phone-poll test distinguishes receipt from ordinary watch elig
   assert.equal((await list({connection_id:'a2',start_poll_test:true})).isError, true);
   assert.equal(s.calls.length,before);
 });
+
+test('a member can edit one shared account while its assistant remains connected', async t => {
+  const s = await setup(t);
+  const client = await s.register();
+  const issued = await s.grant(client, alice, [s.pick('a1', 'messaging.read'), s.pick('a2', 'messaging.read')]);
+  const other = await s.grant(client, alice, [s.pick('a1', 'messaging.read')]);
+  const grants = (await (await s.call('/api/grants', {}, alice)).json()).grants;
+  const grantId = grants.find(grant => grant.connections.length === 2).id;
+  const url = '/api/grants/' + grantId + '/permissions?app_id=whatsapp&connection_id=a1';
+  const edit = (before, after, member = alice, headers = jsonHeaders) => s.call(url, {
+    method: 'PATCH', headers, body: JSON.stringify({ previous_permissions: before, permissions: after })
+  }, member);
+  const list = async (token, name) => (await (await s.rpc(token, 'tools/list')).json()).result.tools.some(t => t.name === name);
+  const inboxIds = async token => (await (await s.rpc(token, 'tools/call', { name: 'list_inboxes', arguments: {} })).json())
+    .result.structuredContent.inboxes.map(inbox => inbox.connection_id).sort();
+  const read = ['messaging.read'], send = ['messaging.send'];
+  const options = await (await s.call(url, {}, alice)).json();
+  assert.deepEqual(options.permissions, read);
+  assert.ok(options.capabilities.some(c => c.id === send[0]));
+  assert.ok(options.read_only_permissions.includes(read[0]));
+  assert.equal((await s.call(url, {}, bob)).status, 404);
+  assert.equal((await s.call(url.replace('connection_id=a1', 'connection_id=b1'), {}, alice)).status, 404);
+  assert.equal((await edit(read, send, bob)).status, 404);
+  assert.equal((await edit(read, send, alice, { ...jsonHeaders, Origin: 'https://elsewhere.example' })).status, 403);
+  assert.equal((await edit(read, ['unavailable'])).status, 400);
+  assert.equal((await edit(read, [send[0], send[0]])).status, 400);
+  const dependent = options.capabilities.find(cap => cap.requires?.length);
+  assert.ok(dependent);
+  assert.equal((await edit(read, [dependent.id])).status, 400);
+  assert.equal(await list(issued.access_token, 'send_message'), false);
+  assert.equal((await edit(read, send)).status, 204);
+  assert.equal(await list(issued.access_token, 'send_message'), true);
+  assert.equal(await list(other.access_token, 'send_message'), false);
+  assert.equal((await edit(read, [])).status, 409);
+  assert.equal((await edit(send, [])).status, 204);
+  assert.deepEqual(await inboxIds(issued.access_token), ['a2']);
+  const attempt = await s.rpc(issued.access_token, 'tools/call', { name: 'send_message', arguments: { connection_id: 'a1', conversation_id: 'opaque-self', text: 'fixture', idempotency_key: 'edited-grant-call' } });
+  assert.equal((await attempt.json()).result.isError, true);
+  assert.equal(s.calls.length, 0);
+  assert.equal(await list(issued.access_token, 'send_message'), false);
+  assert.equal((await edit([], read)).status, 204);
+  assert.deepEqual(await inboxIds(issued.access_token), ['a1', 'a2']);
+  await s.call('/api/grants/' + grantId, { method: 'DELETE', headers: jsonHeaders }, alice);
+  assert.equal((await edit(read, send)).status, 404);
+});

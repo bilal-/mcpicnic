@@ -1,4 +1,5 @@
 import { permissionPicker } from './permission-picker.mjs';
+import { editPermissionsButton } from './grant-editor.mjs';
 import qrcode from './qrcode.mjs';
 
 const el = (id) => document.getElementById(id);
@@ -80,6 +81,7 @@ function item(parent, text, action, handler, secondAction, secondHandler) {
     row.append(button);
   }
   parent.append(row);
+  return row;
 }
 
 function historyLabel(history) {
@@ -133,10 +135,17 @@ async function workspace() {
   }
   if (!accounts.connections.length) item(el('accounts'), 'No linked accounts.');
   for (const grant of grants.grants) {
-    const names = grant.connections.map((c) => c.label + ' (' + c.permissions.join(', ') + ')');
-    item(el('grants'), grant.assistant.name + ' · ' + names.join(', '), 'Revoke access', () =>
-      api('/api/grants/' + encodeURIComponent(grant.id), 'DELETE'),
-    );
+    const row = item(el('grants'), grant.assistant.name, 'Revoke access', () =>
+      api('/api/grants/' + encodeURIComponent(grant.id), 'DELETE'));
+    const list = document.createElement('ul');
+    for (const account of grant.connections) {
+      const current = item(list, account.label + ' · ' + (account.permissions.join(', ') || 'No permissions'));
+      current.append(editPermissionsButton(grant, account, async () => {
+        await workspace();
+        message('Permissions saved.');
+      }));
+    }
+    row.append(list);
   }
   if (!grants.grants.length) item(el('grants'), 'No assistant has access.');
   await renderAttempt(pending);

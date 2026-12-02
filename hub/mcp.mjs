@@ -93,6 +93,7 @@ async function grantRows(env, grant, fetcher) {
     const app = apps[row.app_id];
     if (!account || !app || account.status === 'needs_pairing') return [];
     const permissions = JSON.parse(row.permissions);
+    if (!permissions.length) return [];
     const operations = supportedOperations(app, assistants[grant.assistant_id]).filter(([, operation]) =>
       operation.required.every((id) => permissions.includes(id))
     );
