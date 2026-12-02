@@ -21,6 +21,12 @@ Use a connected personal WhatsApp account. Reauthorize the assistant to choose t
 <a id="whatsapp-feature-gaps-and-provider-evidence"></a>
 <a id="verifying-history-on-an-already-linked-device"></a>
 
+### Reading a conversation by contact name
+
+Use `whatsapp_list_contacts` with `exact_name` on the selected account. It matches the displayed contact name without regard to case. If several entries match, ask which one the member means. Use its returned ID with `read_thread` and `chat_only: true`. This reads available texts for that conversation and can use a known message to request an earlier page just for that chat. When phone-history access is granted, `whatsapp_read_history` with the same ID and flag reports the request scope and status. With no matching texts or eligible starting message, the chat-only lookup can report `not_requested`. An account-wide snapshot is never started by this option.
+
+A page from the recent chat index is ordered by stable ID. The position of a chat in that list does not indicate when two people last spoke. Message searches match words in the message body. Finding a contact establishes that the linked device knows the name. It does not establish how much of that conversation is available.
+
 ## Limits and evidence
 
 For a phone-sent poll, open the rich-item watch for that contact first. The watch is scoped to the chat and assistant grant. Ask for the poll in that chat’s message items. A text search for “poll” does not find poll objects. If the poll predates the watch, an authorized request for earlier rich items may recover it. Read receipts need an eligible outgoing message ID and receipt evidence. A poll tally needs the poll and votes delivered to the linked device. The listing reports when observation started and the currently known timer policy for outgoing direct messages. If the policy is unknown, an individual handset event needs affirmative timer evidence to qualify. A missing poll does not establish that all outgoing texts are missing.

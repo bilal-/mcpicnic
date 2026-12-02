@@ -9,6 +9,7 @@ export const phoneReads = new Map([
 ]);
 
 const coverageNotes = {
+  not_requested: 'No phone history request was sent for this chat-only lookup.',
   pending: 'MCPicnic is waiting for usable history. The cause is unknown. An empty pending page does not establish that a chat or message is absent.',
   timed_out: 'The request window expired without usable history. Historical coverage is unknown. A timeout cannot tell whether the phone was offline or a reply could not be matched. Avoid repeating the same account-wide request.',
   failed: 'MCPicnic could not complete the history request or process its reply. Historical coverage is unknown.',
@@ -47,7 +48,7 @@ export async function readWithHistory(name, args, callRecent, callPhone, groupsA
       rows = page[key];
       if (page.next_cursor || rows.length >= limit) {
         return success({ ...page, next_cursor: page.next_cursor ?? phonePrefix,
-          history_note: 'This page contains recent indexed results. Continue with next_cursor, or use cursor "phone:" on this same tool to go straight to earlier phone history.' });
+          history_note: (name === 'list_threads' ? 'Chats are ordered by stable ID, not by last activity. ' : '') + 'This page contains recent indexed results. Continue with next_cursor, or use cursor "phone:" on this same tool to go straight to earlier phone history.' });
       }
     }
   }
@@ -68,6 +69,10 @@ export async function readWithHistory(name, args, callRecent, callPhone, groupsA
   const id = name === 'list_threads' ? 'conversation_id' : 'message_id';
   const seen = new Set(rows.map(item => item[id]));
   const guidance = [];
+  if (name === 'list_threads') guidance.push('Chat pages use stable IDs for ordering and cover only available chats. A page size is not a recency ranking.');
+  if (name === 'search_messages') guidance.push('A search matches message text. Contact names are looked up separately.');
+  if (name === 'read_thread' && !rows.length && !page.messages.length)
+    guidance.push('No messages were returned for this chat. This does not establish its history on the phone, whether the phone is offline, or that the conversation took place in a group.');
   if (page.request_scope === 'chat') guidance.push('MCPicnic used a known WhatsApp message to request earlier messages in this specific chat.');
   if (page.request_scope === 'account') guidance.push(name === 'read_thread'
     ? 'This lookup used the account-wide snapshot. No chat-specific request is shown for this conversation.'

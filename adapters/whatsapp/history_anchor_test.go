@@ -188,3 +188,23 @@ func TestFullChatRequestBudgetAllowsCachedRead(t *testing.T) {
 		t.Fatal("prefetch overrode cached result", result, peer.ids)
 	}
 }
+
+func TestChatOnlyReadDoesNotStartAccountSync(t *testing.T) {
+	d, peer := historyFixture(t)
+	j := types.NewJID("23450", types.DefaultUserServer)
+	in := opInput{ChatOnly: true, Limit: 3, Conversation: d.archive.threadID(j.String()), shareReadIDs: true, historyStatus: true}
+	read := func() historicalTexts {
+		return historyCall(t, d, "reader", "whatsapp_read_history", in).(historicalTexts)
+	}
+	if r := read(); r.State != "not_requested" || r.AnchorStatus != "unavailable" || len(r.Messages) != 0 || peer.ids != 0 {
+		t.Fatalf("empty strict read: %+v, requests %d", r, peer.ids)
+	}
+	historyCall(t, d, "reader", "whatsapp_list_history_chats", opInput{Limit: 3})
+	if r := read(); r.State != "not_requested" || r.RequestScope != "none" || peer.ids != 1 {
+		t.Fatal("unrelated account request attributed to chat", r)
+	}
+	addAnchorText(t, d, j, "fixture-anchor", time.Now().Add(-time.Minute), false)
+	if r := read(); r.RequestScope != "chat" || r.AnchorStatus != "used" || peer.ids != 2 {
+		t.Fatal("eligible anchor did not start a targeted request", r)
+	}
+}

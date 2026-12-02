@@ -201,6 +201,7 @@
         "cursor": {
           "$ref": "tools.schema.json#/$defs/Id"
         },
+        "chat_only": { "type": "boolean", "description": "Use only available material for this conversation or a targeted earlier-message request. Without an eligible message, send no account-wide request." },
         "conversation_id": {
           "$ref": "tools.schema.json#/$defs/Id"
         }
@@ -219,6 +220,7 @@
         },
         "sync_state": {
           "enum": [
+            "not_requested",
             "pending",
             "received",
             "timed_out",

@@ -194,6 +194,11 @@ func (d *whatsappDevice) listDirectory(ctx context.Context, k dirKind, grant str
 	if err != nil {
 		return nil, unavailable
 	}
+	if k.op == "whatsapp_list_contacts" && in.Query != "" {
+		entries = slices.DeleteFunc(entries, func(e directoryEntry) bool {
+			return !strings.EqualFold(bounded(e.label, 192), in.Query)
+		})
+	}
 	slices.SortFunc(entries, func(a, b directoryEntry) int {
 		return cmp.Or(strings.Compare(strings.ToLower(a.label), strings.ToLower(b.label)), strings.Compare(a.jid.String(), b.jid.String()))
 	})

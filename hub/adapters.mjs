@@ -241,7 +241,8 @@ export async function execute(env, grant, row, name, args, fetcher, access) {
       const phoneHistory = row.operations.has('whatsapp_search_history')
         ? ' To retrieve older chats from the phone, use whatsapp_list_history_chats and whatsapp_search_history.'
         : ' Retrieving older texts requires the separate Retrieve WhatsApp history permission.';
-      const historyNote = phoneHistory + ' ' + (name === 'list_threads' && !args.cursor ? note + ' ' + whatsappDirectoryNote(row) : note);
+      const lookupNote = name === 'list_threads' ? ' Chat pages are ordered by stable ID, not by last activity.' : name === 'search_messages' ? ' Queries match message bodies, not contact names.' : '';
+    const historyNote = phoneHistory + ' ' + (name === 'list_threads' && !args.cursor ? note + ' ' + whatsappDirectoryNote(row) : note) + lookupNote;
       return success({ ...value, history_note: historyNote });
     }
     if (row.app_id === 'whatsapp' && name === 'whatsapp_list_message_items') {

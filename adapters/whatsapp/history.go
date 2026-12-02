@@ -361,7 +361,7 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 		}
 		return masked, nil
 	}
-	if in.historyProbe == "" {
+	if in.historyProbe == "" && !in.ChatOnly {
 		d.consumeOfferedHistoryLocked(grant, s)
 	}
 	if in.historyProbe == "" && s.state == "pending" && !now.Before(s.pendingUntil) {
@@ -393,6 +393,22 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 				in.anchorStatus = "unavailable"
 			}
 		}
+	}
+	// A contact can exist without any known message. For a chat-only read,
+	// report cached texts or the missing anchor without starting account sync.
+	if in.ChatOnly && anchor == nil && s.requestForChat(in.Conversation, in.directoryAltID) == nil {
+		defer h.mu.Unlock()
+		page, err := d.historyResult(s, grant, op, in)
+		if err != nil {
+			return nil, err
+		}
+		result := page.(historicalTexts)
+		result.historyDiagnostics = historyDiagnostics{"none", "not_sent"}
+		result.State = "not_requested"
+		if len(result.Messages) > 0 {
+			result.State = "received"
+		}
+		return result, nil
 	}
 	if anchor != nil {
 		chatID = in.Conversation
@@ -461,7 +477,7 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 	} else if in.historyProbe == "start" {
 		defer h.mu.Unlock()
 		return probeChatHistory(s, in, now), nil
-	} else if in.Cursor == "" && !(targeted && s.requestForChat(in.Conversation, in.directoryAltID) != nil) && (newSession || (s.seq == 0 && s.state != "received") || retry) {
+	} else if !in.ChatOnly && in.Cursor == "" && !(targeted && s.requestForChat(in.Conversation, in.directoryAltID) != nil) && (newSession || (s.seq == 0 && s.state != "received") || retry) {
 		request = recentHistoryRequest()
 		typ = waE2E.HistorySyncType_RECENT_CONVERSATIONS_ON_DEMAND
 	} else if op == "whatsapp_request_older_history" && s.state != "pending" && s.older[in.Conversation] == nil {

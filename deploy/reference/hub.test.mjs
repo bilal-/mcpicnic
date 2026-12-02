@@ -914,6 +914,25 @@ test('a phone-history call can use an indexed message as an anchor only with rec
   }
 });
 
+test('contact-name lookup and chat-only history reach the adapter with the same contact handle', async t => {
+  const s = await setup(t, (name) => {
+    if (name === 'whatsapp_list_contacts') return Response.json({ items: [{id:'wdc.fixture', label:'Example Contact'}] });
+    if (name === 'read_thread') return Response.json({messages:[],history_coverage:'partial'});
+    if (name === 'whatsapp_read_history') return Response.json({messages:[],history_coverage:'partial',sync_state:'not_requested',request_scope:'none',send_status:'not_sent',anchor_status:'unavailable'});
+  });
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1','messaging.read','whatsapp.contacts_read','whatsapp.history_read')]);
+  const call = async (name, args) => (await (await s.rpc(grant.access_token, 'tools/call', {name,arguments:{connection_id:'a1',...args}})).json()).result;
+  const contact = await call('whatsapp_list_contacts', {exact_name:'Example Contact'});
+  assert.equal(s.calls.at(-1).args.exact_name, 'Example Contact');
+  const before = s.calls.length;
+  const result = await call('read_thread', {conversation_id:contact.structuredContent.items[0].id, chat_only:true});
+  assert.deepEqual(result.structuredContent.messages, []);
+  assert.match(result.structuredContent.history_note, /No phone history request was sent/);
+  assert.deepEqual(s.calls.slice(before).map(c=>[c.name,c.args.conversation_id,c.args.chat_only]), [
+    ['read_thread','wdc.fixture',true], ['whatsapp_read_history','wdc.fixture',true]
+  ]);
+});
+
 test('a cached thread read reports which request WhatsApp acknowledged, including account fallback', async t => {
   let scope = 'chat';
   const s = await setup(t, name => name === 'whatsapp_read_history' ? Response.json({

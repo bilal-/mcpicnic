@@ -36,6 +36,7 @@ type opInput struct {
 	shareContactRef bool
 	shareHistoryRef bool
 	AnchorAfter     time.Time
+	ChatOnly        bool
 	shareRichRefs   bool
 	anchorStatus    string
 	historyProbe    string
@@ -102,7 +103,10 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 		fields["anchor_after"] = &in.AnchorAfter
 		fields["message_id"] = &in.MessageID
 		fields["conversation_id"] = &in.Conversation
-	case "whatsapp_read_history", "whatsapp_request_older_history":
+	case "whatsapp_read_history", "read_thread":
+		fields["chat_only"] = &in.ChatOnly
+		fields["conversation_id"] = &in.Conversation
+	case "whatsapp_request_older_history":
 		fields["conversation_id"] = &in.Conversation
 	case feedStatuses, feedCalls, snapshotStatuses, snapshotCalls:
 	case feedMedia, rejectOffer:
@@ -114,7 +118,9 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 		fields["caption"] = &in.Caption
 	case publishStatus:
 		fields["text"] = &in.Text
-	case "list_threads", "whatsapp_list_groups", "whatsapp_list_communities", "whatsapp_list_contacts":
+	case "whatsapp_list_contacts":
+		fields["exact_name"] = &in.Query
+	case "list_threads", "whatsapp_list_groups", "whatsapp_list_communities":
 	case "whatsapp_list_status_activity":
 	case "whatsapp_list_observed_pins", "whatsapp_get_chat_settings":
 		fields["conversation_id"] = &in.Conversation
@@ -123,8 +129,6 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 		fields["message_id"] = &in.MessageID
 	case "search_messages":
 		fields["query"] = &in.Query
-	case "read_thread":
-		fields["conversation_id"] = &in.Conversation
 	case "send_message":
 		fields["conversation_id"] = &in.Conversation
 		fields["text"] = &in.Text
@@ -165,6 +169,12 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil || string(raw) == "null" || json.Unmarshal(raw, dest) != nil {
 			return in, invalid
+		}
+		if name == "exact_name" {
+			in.Query = strings.TrimSpace(in.Query)
+			if in.Query == "" || utf8.RuneCountInString(in.Query) > 192 {
+				return in, invalid
+			}
 		}
 		if name == "anchor_after" && in.AnchorAfter.Unix() <= 0 {
 			return in, invalid

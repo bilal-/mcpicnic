@@ -226,3 +226,17 @@ func TestJoinedGroupReadAndSearchAfterFirstRead(t *testing.T) {
 		t.Fatal("search did not return the same group message")
 	}
 }
+
+func TestContactExactNameFiltersBeforePaging(t *testing.T) {
+	d, _ := directoryFixture(t)
+	list := func(name string) directoryPage {
+		return dirPage(t, d, "whatsapp_list_contacts", "reader", opInput{Query: name, Limit: 1})
+	}
+	label := dirPage(t, d, "whatsapp_list_contacts", "reader", opInput{Limit: 1}).Items[0].Label
+	if r := list(strings.ToUpper(label)); len(r.Items) != 1 || r.Items[0].Label != label || r.Cursor != "" {
+		t.Fatal("exact name did not return contact")
+	}
+	if r := list(label[:1]); len(r.Items) != 0 || r.Cursor != "" {
+		t.Fatal("partial name returned an unrelated contact")
+	}
+}

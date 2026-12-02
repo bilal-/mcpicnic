@@ -87,6 +87,7 @@
       "properties": {
         "connection_id": { "$ref": "#/$defs/Id" },
         "conversation_id": { "$ref": "#/$defs/Id" },
+        "chat_only": { "type": "boolean", "description": "Read this chat without requesting an account-wide history snapshot." },
         "limit": { "$ref": "#/$defs/Limit" },
         "cursor": { "$ref": "#/$defs/Id" }
       }
@@ -154,7 +155,14 @@
     "whatsapp_list_groups_output": { "$ref": "#/$defs/DirectoryPage" },
     "whatsapp_list_communities_input": { "$ref": "#/$defs/DirectoryInput" },
     "whatsapp_list_communities_output": { "$ref": "#/$defs/DirectoryPage" },
-    "whatsapp_list_contacts_input": { "$ref": "#/$defs/DirectoryInput" },
+    "whatsapp_list_contacts_input": {
+      "type": "object", "additionalProperties": false, "required": ["connection_id"],
+      "properties": {
+        "connection_id": { "$ref": "#/$defs/Id" },
+        "exact_name": { "type": "string", "minLength": 1, "maxLength": 192, "description": "Return only contacts whose display name matches, ignoring case." },
+        "limit": { "$ref": "#/$defs/Limit" }, "cursor": { "$ref": "#/$defs/Id" }
+      }
+    },
     "whatsapp_list_contacts_output": { "$ref": "#/$defs/DirectoryPage" },
     "get_message_receipt_input": {
       "type": "object", "additionalProperties": false, "required": ["connection_id", "conversation_id", "message_id"],
