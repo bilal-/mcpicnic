@@ -16,7 +16,7 @@ An app may declare `coverage` in its manifest. Each feature has an app-local ID,
 
 ## Identity and capabilities
 
-A **connection** is one member’s linked account on one app. A **grant** binds one user's assistant authorization to permissions on one or more of that user's connections. Two logins to the same assistant product may have separate grants. If the assistant vendor shares one authorization across multiple bots, the UI must describe that account-level scope.
+A **connection** is one member’s linked account on one app. A **grant** binds one user's assistant authorization to permissions on one or more of that user's connections. Two logins to the same assistant product may have separate grants. If the assistant vendor shares one authorization across multiple bots, the UI must describe that account-level scope. The owner can edit a shared account’s permissions in place. The next MCP request reads the saved permissions on the same authorization. Clearing the selection hides that account from discovery until the owner restores access. Other accounts and grants keep their own selections.
 
 ### Capability registration
 

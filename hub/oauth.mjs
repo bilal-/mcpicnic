@@ -192,24 +192,28 @@ async function pending(req, db, id) {
     new URL(req.url).origin + '/mcp'
   ).first();
 }
+function permissionOptions(app, assistant) {
+  const operations = supportedOperations(app, assistant).map(([, operation]) => operation);
+  const requirements = operations.map(operation => operation.required);
+  const offered = app.capabilities.flatMap(capability => {
+    const uses = requirements.filter(required => required.includes(capability.id));
+    if (!uses.length) return [];
+    const requires = uses[0].filter(id => id !== capability.id && uses.every(required => required.includes(id)));
+    return [{ ...capability, ...(requires.length && { requires }) }];
+  });
+  const readOnly = new Set(operations.filter(op => op.tool.annotations?.readOnlyHint === true).flatMap(op => op.required));
+  // A shared permission can enable multiple tools. Offer a preset only when the combination is read-only.
+  const enablesWrites = operations.some(op => op.tool.annotations?.readOnlyHint !== true && op.required.every(id => readOnly.has(id)));
+  return {
+    capabilities: offered,
+    read_only_permissions: enablesWrites ? [] : offered.filter(cap => readOnly.has(cap.id)).map(cap => cap.id)
+  };
+}
 async function consentAccounts(env, subject, assistant, fetcher) {
   const permitted = new Map();
   for (const app of Object.values(apps)) {
-    const operations = supportedOperations(app, assistant).map(([, operation]) => operation);
-    const requirements = operations.map(operation => operation.required);
-    const offered = app.capabilities.flatMap(capability => {
-      const uses = requirements.filter(required => required.includes(capability.id));
-      if (!uses.length) return [];
-      const requires = uses[0].filter(id => id !== capability.id && uses.every(required => required.includes(id)));
-      return [{ ...capability, ...(requires.length && { requires }) }];
-    });
-    const readOnly = new Set(operations.filter(op => op.tool.annotations?.readOnlyHint === true).flatMap(op => op.required));
-    // A shared permission can enable multiple tools. Offer a preset only when the combination is read-only.
-    const enablesWrites = operations.some(op => op.tool.annotations?.readOnlyHint !== true && op.required.every(id => readOnly.has(id)));
-    if (offered.length) permitted.set(app.id, {
-      capabilities: offered,
-      read_only_permissions: enablesWrites ? [] : offered.filter(cap => readOnly.has(cap.id)).map(cap => cap.id)
-    });
+    const options = permissionOptions(app, assistant);
+    if (options.capabilities.length) permitted.set(app.id, options);
   }
   const accounts = await connections(env, subject, fetcher, [...permitted.keys()]);
   return accounts.map((account) => ({ ...account, ...permitted.get(account.app_id) }));
@@ -446,9 +450,44 @@ async function exchange(req, db, url, revoke) {
     scope: 'mcp'
   });
 }
+async function accountPermissions(req, db, subject, grantId) {
+  if (!['GET', 'PATCH'].includes(req.method)) return empty(405, { Allow: 'GET, PATCH' });
+  if (req.method === 'PATCH' && !sameOrigin(req)) return json({}, 403);
+  const params = new URL(req.url).searchParams;
+  const appId = params.get('app_id'), connectionId = params.get('connection_id');
+  if (!appId || !connectionId) return json({}, 400);
+  const activeGrant = 'SELECT id FROM hub_grants WHERE id=? AND subject=? AND access_hash IS NOT NULL AND expires_at>?';
+  const row = await query(db,
+    'SELECT a.permissions,c.assistant_id FROM hub_connections a JOIN hub_grants g ON g.id=a.grant_id JOIN hub_clients c ON c.id=g.client_id WHERE a.app_id=? AND a.connection_id=? AND a.grant_id IN (' + activeGrant + ')',
+    appId, connectionId, grantId, subject, now()).first();
+  if (!row || !Object.hasOwn(apps, appId) || !assistants[row.assistant_id]) return json({}, 404);
+  const options = permissionOptions(apps[appId], assistants[row.assistant_id]);
+  const permissions = JSON.parse(row.permissions);
+  if (req.method === 'GET') return json({ ...options, permissions });
+  let input;
+  try {
+    input = await jsonBody(req, 16384);
+  } catch {
+    return json({}, 400);
+  }
+  const next = input?.permissions;
+  if (!Array.isArray(next) || !Array.isArray(input.previous_permissions)) return json({}, 400);
+  const chosen = new Set(next);
+  const accepted = options.capabilities.filter(cap => chosen.has(cap.id));
+  if (accepted.length !== next.length || accepted.some(cap => cap.requires?.some(id => !chosen.has(id)))) return json({}, 400);
+  if (JSON.stringify(input.previous_permissions) !== JSON.stringify(permissions)) return err('permissions_changed', 409);
+  // The owner, live grant and previous selection must still match at the moment the write commits.
+  const result = await query(db,
+    'UPDATE hub_connections SET permissions=? WHERE app_id=? AND connection_id=? AND permissions=? AND grant_id IN (' + activeGrant + ')',
+    JSON.stringify(accepted.map(cap => cap.id)), appId, connectionId, row.permissions, grantId, subject, now()).run();
+  return result.meta.changes ? empty(204) : err('permissions_changed', 409);
+}
+
 async function grants(req, db, account, path) {
   if (!account) return json({}, 401);
   const subject = account.google_subject;
+  const editor = path.match(/^\/api\/grants\/([a-f0-9]{64})\/permissions$/);
+  if (editor) return accountPermissions(req, db, subject, editor[1]);
   if (req.method === 'GET' && path === '/api/grants') {
     const { results } = await query(
       db,

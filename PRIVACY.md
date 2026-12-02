@@ -12,7 +12,7 @@ You can ask us to withdraw your request or delete your response through [the pro
 
 The hosted pilot stores your approved Google address and binds it to Google's account identifier. For each assistant authorization, the hub stores your selected app connections, their display names and the exact permissions you approved. Sign-in sessions, authorization codes and assistant tokens are checked against stored digests. An assistant receives its own authorization and never receives your WhatsApp pairing credentials.
 
-You can inspect or revoke an assistant under **Assistant access** in your workspace. Signing out ends your browser session. Revoke the assistant separately when you want its access to end. Accounts and messages shared with an assistant are subject to that assistant provider's own data handling.
+Under **Assistant access**, choose **Edit permissions** beside a shared account to change what the assistant can do on its next request. Clearing all permissions hides that account from the assistant. Choose **Revoke** to end the entire assistant authorization. Signing out ends your browser session. Revoke the assistant separately when you want its access to end. Accounts and messages shared with an assistant are subject to that assistant provider's own data handling.
 
 ## Pairing a WhatsApp account
 

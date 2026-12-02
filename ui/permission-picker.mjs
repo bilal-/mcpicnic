@@ -15,9 +15,9 @@ function button(text, action) {
 
 let nextPanel = 0;
 
-export function permissionPicker(account, onChange) {
+export function permissionPicker(account, onChange, initial = []) {
   const capabilities = account.capabilities ?? [];
-  const chosen = new Set();
+  const chosen = new Set(capabilities.filter(cap => initial.includes(cap.id)).map(cap => cap.id));
   const field = element('fieldset', 'pp-account');
   field.disabled = account.status === 'needs_pairing' || !capabilities.length;
   const legend = element('legend', 'pp-legend');

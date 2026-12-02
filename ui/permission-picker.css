@@ -44,3 +44,25 @@
  .pp-row .pp-check-hit { min-width: 44px; }
  .pp-disclosure { gap: 8px; }
 }
+
+.pp-edit { margin-inline-start: auto; flex-shrink: 0; }
+dialog.pp-editor {
+  box-sizing: border-box; width: min(37rem, calc(100% - 2rem)); max-width: none;
+  max-height: min(48rem, 88dvh); padding: 0; border: 1px solid var(--rule, GrayText);
+  border-radius: 16px; color: var(--ink, CanvasText); background: var(--paper, Canvas);
+}
+dialog.pp-editor[open] { display: flex; flex-direction: column; }
+.pp-editor::backdrop { background: rgb(24 22 18 / 52%); }
+.pp-editor header, .pp-editor footer { position: static; background: inherit; padding: 1rem 1.3rem; flex: none; }
+.pp-editor header { border-bottom: 1px solid var(--rule, GrayText); }
+.pp-editor header h2 { margin: 0; font-size: 1.5rem; }
+.pp-editor header p, .pp-editor footer p { margin: .3rem 0 0; font-size: .9rem; }
+.pp-editor-body { overflow-y: auto; overscroll-behavior: contain; padding: 1rem 1.3rem; }
+.pp-editor-body .pp-account { margin: 0; }
+.pp-editor footer { border-top: 1px solid var(--rule, GrayText); }
+.pp-editor footer p:empty { display: none; }
+.pp-editor footer p:not(:empty) { margin: 0 0 .65rem; }
+.pp-editor footer div { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .55rem; }
+.pp-editor footer button { font: inherit; padding: .55rem .9rem; border: 1px solid var(--rule, GrayText); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+.pp-editor [data-save] { background: var(--ink, CanvasText); color: var(--paper, Canvas); }
+.pp-editor button:disabled { opacity: .55; cursor: default; }
