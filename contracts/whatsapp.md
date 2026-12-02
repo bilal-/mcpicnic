@@ -56,6 +56,8 @@ These are observations from one pilot account using Claude with a read-only gran
 
 **December 1–2, 2026.** The linked device received a matching test poll sent from the phone. The adapter reported `excluded_unknown_timer` and discarded the payload. After deployment, a fresh read-only historical lookup resolved the same chat ID. With no eligible message later than the poll, it returned `anchor_status: "unavailable"` and sent no request to WhatsApp. The subsequent item list omitted the poll. Poll results and receipts for that poll were never queried because there was no returned message ID. Synthetic tests cover both operations with an eligible poll.
 
+**December 2, 2026 · Direct chat.** The linked account knew the named contact but had no matching saved chat, recent texts or eligible starting message. Through the existing Claude grant, a chat-only request returned one text with `anchor_status: "not_required"`. WhatsApp indicated that more history remained on the phone. A subsequent `whatsapp_request_older_history` for that same conversation followed by a three-message read returned two distinct texts older than the initial result. This check required no new WhatsApp message, pairing or account-wide sync.
+
 ### Reading the history response
 
 
