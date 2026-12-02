@@ -238,12 +238,32 @@ export async function execute(env, grant, row, name, args, fetcher, access) {
     }
     if (row.app_id === 'whatsapp' && name === 'whatsapp_list_message_items') {
       if (value.poll_test) {
+        const test = value.poll_test;
         const explanations = {
           awaiting: 'The five-minute test is open. Only a handset poll with this exact title and options in this chat can settle it. Awaiting alone gives no reason for a missing poll.',
           excluded_unknown_timer: 'The linked device received the matching test poll. The adapter excluded it because it could not establish the disappearing-message setting.',
           captured: 'The linked device received the matching test poll and the adapter added it to this chat’s rich-item watch.'
         };
-        return success({ ...value, observation_note: explanations[value.poll_test.state] });
+          const note = [explanations[test.state]];
+        if (test.state === 'excluded_unknown_timer') {
+          const match = value.items.find(item => item.outgoing && item.kind === 'poll' &&
+            item.text === test.title && item.options?.length === test.options.length &&
+            test.options.every((option, i) => item.options[i] === option));
+          if (match) {
+            note.push('A matching outgoing poll is now in this page of items. Use its message_id to check the poll.');
+          } else {
+            note.push('Repeating this list cannot restore the discarded live event.');
+            if (row.operations.has('whatsapp_request_history_items')) {
+              note.push('To look for the original poll, request historical items in this chat, using the message_id of a known later message if available. Then list the items again. The phone decides which earlier messages it returns.');
+            } else {
+              note.push('Looking for the poll in phone history requires the history and rich-message read permissions for this account.');
+            }
+          }
+          if (value.outgoing_retention === 'eligible_if_non_disappearing') {
+            note.push('The adapter now has timer-off evidence for future eligible messages in this chat.');
+          }
+        }
+        return success({ ...value, observation_note: note.join(' ') });
       }
       if (!value.items.length) {
         const note = ['No matching rich items are available in this watch. Text search does not search poll objects.'];

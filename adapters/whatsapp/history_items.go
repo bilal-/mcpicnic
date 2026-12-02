@@ -153,7 +153,7 @@ func (d *whatsappDevice) consumeHistoryActionItems(grant string, j types.JID, s 
 	}
 	for _, c := range blob.GetConversations() {
 		native, err := types.ParseJID(c.GetID())
-		if err != nil || (!matchesHistoryChat(cid, verifiedAlternate, d.archive.threadID(native.String()), "") && historyConversationAlternate(c, native) != j) || s.blockedChats[d.archive.threadID(native.String())] || c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetIsParentGroup() {
+		if err != nil || (!matchesHistoryChat(cid, verifiedAlternate, d.archive.threadID(native.String()), "") && historyConversationAlternate(c, native) != j) || s.blockedChats[d.archive.threadID(native.String())] || c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetAfterReadDuration() != 0 || c.GetIsParentGroup() {
 			continue
 		}
 		// Process removals first, including chunks where a deletion record

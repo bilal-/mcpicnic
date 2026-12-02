@@ -54,6 +54,8 @@ func (a *archive) init(ctx context.Context) error {
  CREATE TABLE IF NOT EXISTS owner_history(id TEXT PRIMARY KEY,kind TEXT NOT NULL,chat TEXT NOT NULL,peer TEXT NOT NULL,direct INTEGER NOT NULL,token TEXT NOT NULL,ts INTEGER NOT NULL,expires INTEGER NOT NULL,data BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS owner_history_by_chat ON owner_history(chat,kind);
 CREATE INDEX IF NOT EXISTS owner_history_by_expiry ON owner_history(expires);
+CREATE TABLE IF NOT EXISTS chat_timers(chat TEXT PRIMARY KEY, seconds INTEGER NOT NULL, changed INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_timer_peers(chat TEXT PRIMARY KEY, peer TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1),secret BLOB NOT NULL,active INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS feed_actions(k TEXT PRIMARY KEY, intent TEXT NOT NULL, result TEXT NOT NULL, created INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS feed_actions_created ON feed_actions(created);

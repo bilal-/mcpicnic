@@ -393,7 +393,7 @@ func (d *whatsappDevice) actionRecordFor(e *events.Message) (*actionRecord, bool
 		r.expires = d.archive.now().Add(10 * time.Minute)
 	}
 	r.forwardScore = ctx.GetForwardingScore()
-	if ctx.GetExpiration() != 0 || (ctx.GetEphemeralSettingTimestamp() != 0 && !d.ownExplicitTimerOff(e, ctx)) {
+	if ctx.GetExpiration() != 0 || ctx.GetAfterReadDuration() != 0 || (ctx.GetEphemeralSettingTimestamp() != 0 && !d.ownExplicitTimerOff(e, ctx)) {
 		return nil, false
 	}
 	r.summary.Text = bounded(r.summary.Text, 4096)

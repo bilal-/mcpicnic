@@ -256,10 +256,10 @@ func (d *whatsappDevice) observeHistory(ctx context.Context, event any) {
 		}
 		if pm != nil && pm.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SETTING {
 			d.invalidatePairOffers()
-			if pm.EphemeralExpiration == nil || pm.GetEphemeralExpiration() > 0 {
+			if pm.EphemeralExpiration == nil || pm.GetEphemeralExpiration() > 0 || pm.GetAfterReadDuration() != 0 {
 				d.forgetOwnerItem(e.Info.Chat, "", true)
 			}
-		} else if pm != nil && pm.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SYNC_RESPONSE && pm.GetEphemeralExpiration() != 0 && d.validPrimaryTimerSync(ctx, e, pm) {
+		} else if pm != nil && pm.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SYNC_RESPONSE && (pm.GetEphemeralExpiration() != 0 || pm.GetAfterReadDuration() != 0) && d.validPrimaryTimerSync(ctx, e, pm) {
 			d.invalidatePairOffers()
 			d.forgetOwnerItem(e.Info.Chat, "", true)
 		}

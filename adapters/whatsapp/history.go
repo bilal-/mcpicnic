@@ -691,13 +691,17 @@ func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.His
 			altID = d.archive.threadID(alt.String())
 		}
 		prior := s.chats[id]
-		protected := c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetIsParentGroup()
+		protected := c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetAfterReadDuration() != 0 || c.GetIsParentGroup()
 		if !matchesHistoryChat(onlyChat, verifiedAlternate, id, altID) &&
 			!(protected && s.resolveChat(id, "") == s.resolveChat(onlyChat, verifiedAlternate)) {
 			continue
 		}
-		if hasMapping && altID == "" && (prior.alternate != "" || s.aliases[id] != "") ||
-			altID != "" && (s.conflictingHistoryPeer(id, altID) || s.conflictingHistoryPeer(altID, id)) {
+		conflict := altID != "" && (s.conflictingHistoryPeer(id, altID) || s.conflictingHistoryPeer(altID, id))
+		ambiguous := hasMapping && altID == ""
+		if ambiguous || conflict {
+			_ = d.invalidateTimerPair(context.Background(), d.archive.db, jid, alt)
+		}
+		if (ambiguous && (prior.alternate != "" || s.aliases[id] != "")) || conflict {
 			// Existing content cannot safely be returned through a re-bound
 			// or ambiguous address in this short-lived session.
 			d.expireHistoryLocked(s.grant, s)
@@ -715,8 +719,8 @@ func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.His
 			}
 			continue
 		}
-		if !c.GetLocked() && c.EphemeralExpiration != nil && c.EphemeralSettingTimestamp != nil {
-			d.observeConversationTimer(context.Background(), c)
+		if !ambiguous && !c.GetLocked() && (c.EphemeralExpiration != nil || c.GetAfterReadDuration() != 0) {
+			d.observeConversationTimer(context.Background(), c, alt)
 		}
 		if protected {
 			d.removeHistoricalChat(s, id)
@@ -822,7 +826,7 @@ func historicalBody(w *waWeb.WebMessageInfo) string {
 	if m == nil {
 		return ""
 	}
-	if c := m.GetExtendedTextMessage().GetContextInfo(); c.GetExpiration() != 0 || c.GetEphemeralSettingTimestamp() != 0 {
+	if c := m.GetExtendedTextMessage().GetContextInfo(); c.GetExpiration() != 0 || c.GetEphemeralSettingTimestamp() != 0 || c.GetAfterReadDuration() != 0 {
 		return ""
 	}
 	// Only unwrapped ordinary plain text. Never traverse view-once, ephemeral,

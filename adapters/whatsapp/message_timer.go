@@ -8,71 +8,61 @@ import (
 
 	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/proto/waE2E"
-	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-func (a *archive) initChatTimers(ctx context.Context) error {
-	_, err := a.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS chat_timers(chat TEXT PRIMARY KEY,seconds INTEGER NOT NULL,changed INTEGER NOT NULL)`)
-	return err
+// Persist only a link-specific HMAC of the address, the setting, and its clock.
+func (d *whatsappDevice) rememberChatTimer(ctx context.Context, j types.JID, seconds uint32, at time.Time) error {
+	return d.writeChatTimer(ctx, d.archive.db, j, int64(seconds), at)
 }
 
-// Only a per-device HMAC of the chat address, the setting and its source
-// timestamp are persisted. The store is removed with the linked account.
-func (d *whatsappDevice) rememberChatTimer(ctx context.Context, j types.JID, seconds uint32, at time.Time) error {
-	if !directJID(j) && j.Server != types.GroupServer || j.User == "" || at.Before(time.Unix(1, 0)) || at.After(d.archive.now().Add(time.Minute)) {
-		return nil
-	}
-	if err := d.archive.initChatTimers(ctx); err != nil {
-		return err
-	}
-	key := d.archive.mac("timer", d.chatJID(j).String())
-	_, err := d.archive.db.ExecContext(ctx, `INSERT INTO chat_timers(chat,seconds,changed) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET seconds=excluded.seconds,changed=excluded.changed WHERE excluded.changed>chat_timers.changed OR (excluded.changed=chat_timers.changed AND excluded.seconds>chat_timers.seconds)`, key, seconds, at.UnixMilli())
-	return err
-}
-func (d *whatsappDevice) observeConversationTimer(ctx context.Context, c *waHistorySync.Conversation) {
-	if c == nil || c.EphemeralExpiration == nil || c.EphemeralSettingTimestamp == nil || c.GetLocked() {
-		return
-	}
-	j, err := types.ParseJID(c.GetID())
-	if err != nil {
-		return
-	}
-	_ = d.rememberChatTimer(ctx, j, c.GetEphemeralExpiration(), time.Unix(c.GetEphemeralSettingTimestamp(), 0))
-}
 func (d *whatsappDevice) observeLiveTimer(ctx context.Context, e *events.Message) {
 	if e == nil || e.SourceWebMsg != nil || e.Message == nil || !directJID(e.Info.Chat) {
 		return
 	}
 	p := e.Message.GetProtocolMessage()
-	if p != nil && p.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SETTING && p.EphemeralExpiration != nil {
+	if p != nil && p.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SETTING && (p.EphemeralExpiration != nil || p.GetAfterReadDuration() > 0) {
 		at := e.Info.Timestamp
 		if p.EphemeralSettingTimestamp != nil {
 			at = time.Unix(p.GetEphemeralSettingTimestamp(), 0)
 		}
-		_ = d.rememberChatTimer(ctx, e.Info.Chat, p.GetEphemeralExpiration(), at)
+		d.observeProtocolTimer(ctx, e.Info.Chat, p, at)
 		return
 	}
 	// A primary phone can send its current setting separately from a setting
 	// change. Use the original setting time, not the later delivery time.
 	if p.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SYNC_RESPONSE {
 		if d.validPrimaryTimerSync(ctx, e, p) {
-			_ = d.rememberChatTimer(ctx, e.Info.Chat, p.GetEphemeralExpiration(), time.Unix(p.GetEphemeralSettingTimestamp(), 0))
+			d.observeProtocolTimer(ctx, e.Info.Chat, p, time.Unix(p.GetEphemeralSettingTimestamp(), 0))
 		}
 		return
 	}
 	// A timestamped, explicit expiration can establish an updated timer. An omitted
 	// expiration on an individual message cannot establish its absence.
 	c := actionPayloadContext(e.Message)
-	if c != nil && c.Expiration != nil && c.EphemeralSettingTimestamp != nil && (c.GetExpiration() > 0 || d.ownExplicitTimerOff(e, c)) {
-		_ = d.rememberChatTimer(ctx, e.Info.Chat, c.GetExpiration(), time.Unix(c.GetEphemeralSettingTimestamp(), 0))
+	if c != nil && c.EphemeralSettingTimestamp != nil {
+		at := time.Unix(c.GetEphemeralSettingTimestamp(), 0)
+		if c.GetAfterReadDuration() > 0 {
+			_ = d.rememberUnsupportedChatTimer(ctx, e.Info.Chat, at)
+		} else if c.Expiration != nil && (c.GetExpiration() > 0 || d.ownExplicitTimerOff(e, c)) {
+			_ = d.rememberChatTimer(ctx, e.Info.Chat, c.GetExpiration(), at)
+		}
+	}
+}
+
+func (d *whatsappDevice) observeProtocolTimer(ctx context.Context, j types.JID, p *waE2E.ProtocolMessage, at time.Time) {
+	if p.GetAfterReadDuration() > 0 {
+		_ = d.rememberUnsupportedChatTimer(ctx, j, at)
+	} else {
+		_ = d.rememberChatTimer(ctx, j, p.GetEphemeralExpiration(), at)
 	}
 }
 
 func (d *whatsappDevice) validPrimaryTimerSync(ctx context.Context, e *events.Message, p *waE2E.ProtocolMessage) bool {
-	if p.EphemeralExpiration == nil || p.EphemeralSettingTimestamp == nil ||
+	if (p.EphemeralExpiration == nil && p.GetAfterReadDuration() == 0) || p.EphemeralSettingTimestamp == nil ||
 		(p.GetDisappearingMode() != nil && (p.GetDisappearingMode().Trigger == nil || p.GetDisappearingMode().GetTrigger() != waE2E.DisappearingMode_CHAT_SETTING)) ||
 		e.Info.IsGroup || !e.Info.IsFromMe || e.Info.Sender.Device != 0 ||
 		e.IsEphemeral || e.IsViewOnce || e.IsViewOnceV2 || e.IsViewOnceV2Extension ||
@@ -120,7 +110,7 @@ func (d *whatsappDevice) validPrimaryTimerSync(ctx context.Context, e *events.Me
 // Only our own live device can supply an explicit zero in an ordinary
 // message context. Incoming senders cannot clear the account's timer policy.
 func (d *whatsappDevice) ownExplicitTimerOff(e *events.Message, c *waE2E.ContextInfo) bool {
-	if c == nil || c.Expiration == nil || c.GetExpiration() != 0 || c.GetEphemeralSettingTimestamp() <= 0 ||
+	if c == nil || c.Expiration == nil || c.GetExpiration() != 0 || c.GetEphemeralSettingTimestamp() <= 0 || c.GetAfterReadDuration() != 0 ||
 		len(c.GetEphemeralSharedSecret()) != 0 || c.GetDisappearingMode() != nil ||
 		e.SourceWebMsg != nil || !e.Info.IsFromMe || e.IsEphemeral || e.IsViewOnce || e.IsViewOnceV2 ||
 		e.IsViewOnceV2Extension || e.IsBotInvoke || e.IsGroupMentioned || e.IsSpoiler || e.IsEdit {
@@ -141,9 +131,6 @@ func actionPayloadContext(m *waE2E.Message) *waE2E.ContextInfo {
 }
 func (d *whatsappDevice) directChatTimer(ctx context.Context, j types.JID) (seconds uint32, known bool, err error) {
 
-	if err = d.archive.initChatTimers(ctx); err != nil {
-		return
-	}
 	other := j
 	if d.directory != nil {
 		alt, err := d.knownAlternate(ctx, j.ToNonAD())
@@ -158,11 +145,12 @@ func (d *whatsappDevice) directChatTimer(ctx context.Context, j types.JID) (seco
 			other = alt
 		}
 	}
-	err = d.archive.db.QueryRowContext(ctx, "SELECT seconds FROM chat_timers WHERE chat IN (?,?) ORDER BY changed DESC,seconds DESC LIMIT 1", d.archive.mac("timer", d.chatJID(j).String()), d.archive.mac("timer", d.chatJID(other).String())).Scan(&seconds)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
+	var recorded sql.NullInt64
+	err = d.readChatTimer(ctx, j, other, &recorded)
+	if err != nil || recorded.Int64 < 0 || recorded.Int64 >= unsupportedChatTimer {
+		return 0, false, unavailable
 	}
-	return seconds, err == nil, err
+	return uint32(recorded.Int64), recorded.Valid, nil
 }
 func groupTimer(n *waBinary.Node) (uint32, error) {
 	if n == nil {
@@ -239,22 +227,83 @@ func (d *whatsappDevice) applyChatTimer(ctx context.Context, j types.JID, m *waE
 	return applyNativeTimer(m, seconds), nil
 }
 
+// A primary-device copy can carry an explicit expiration for this message even
+// when it has no timestamp for a chat setting change. Never write that evidence
+// to chat_timers or reuse it for a different send.
+func (d *whatsappDevice) phoneMessageExplicitlyNonDisappearing(ctx context.Context, e *events.Message) bool {
+	c := actionPayloadContext(e.Message)
+	if c == nil || c.Expiration == nil || c.GetExpiration() != 0 || c.EphemeralSettingTimestamp != nil ||
+		len(c.GetEphemeralSharedSecret()) != 0 || c.GetDisappearingMode() != nil || c.GetAfterReadDuration() != 0 ||
+		len(c.ProtoReflect().GetUnknown()) != 0 || c.GetIsForwarded() || c.GetForwardingScore() != 0 || c.GetQuotedMessage() != nil {
+		return false
+	}
+	if e.SourceWebMsg != nil || !e.Info.IsFromMe || e.Info.IsGroup || e.Info.Sender.Device != 0 ||
+		e.IsEphemeral || e.IsViewOnce || e.IsViewOnceV2 || e.IsViewOnceV2Extension || e.IsEdit ||
+		e.IsSpoiler || e.IsGroupMentioned || e.IsBotInvoke || e.Info.Edit != types.EditAttributeEmpty {
+		return false
+	}
+	self := d.self.Load()
+	from := e.Info.Sender.ToNonAD()
+	if self == nil || from.IsEmpty() || (from != self.jid && from != self.lid) {
+		return false
+	}
+	copy := e.RawMessage.GetDeviceSentMessage()
+	meta := e.Info.DeviceSentMeta
+	if copy == nil || meta == nil || copy.GetMessage() != e.Message || !onlyPayload(e.RawMessage, "deviceSentMessage") ||
+		len(copy.ProtoReflect().GetUnknown()) != 0 || e.RawMessage.GetMessageContextInfo().GetMessageAddOnDurationInSecs() > 0 ||
+		copy.GetDestinationJID() != meta.DestinationJID {
+		return false
+	}
+	dest, err := types.ParseJID(meta.DestinationJID)
+	if err != nil || dest.IsEmpty() || !directJID(dest) || dest != dest.ToNonAD() {
+		return false
+	}
+	chat := e.Info.Chat.ToNonAD()
+	if dest != chat && d.historyRetryAddress(ctx, chat) != dest {
+		return false
+	}
+	if !singleTimerPayload(e.Message) {
+		return false
+	}
+	if v4 := e.Message.GetPollCreationMessageV4(); v4 != nil {
+		return len(v4.ProtoReflect().GetUnknown()) == 0 && singleTimerPayload(v4.GetMessage()) && directPoll(v4.GetMessage()) != nil
+	}
+	return true
+}
+
+// Only the context on a single unwrapped payload describes that item. Extra
+// content fields cannot supply a timer for a neighboring poll or text.
+func singleTimerPayload(m *waE2E.Message) bool {
+	if m == nil || len(m.ProtoReflect().GetUnknown()) != 0 || m.GetMessageContextInfo().GetMessageAddOnDurationInSecs() > 0 {
+		return false
+	}
+	n := 0
+	m.ProtoReflect().Range(func(field protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
+		if field.Name() != "messageContextInfo" {
+			n++
+		}
+		return n <= 1
+	})
+	return n == 1
+}
+
 func (d *whatsappDevice) skipUncertainOutgoing(ctx context.Context, e *events.Message) bool {
 	if e == nil || !e.Info.IsFromMe {
 		return false
 	}
-	if e.IsEphemeral || actionPayloadContext(e.Message).GetExpiration() > 0 {
+	c := actionPayloadContext(e.Message)
+	if e.IsEphemeral || c.GetExpiration() > 0 || c.GetAfterReadDuration() > 0 {
 		return true
 	}
 	j := d.chatJID(e.Info.Chat)
 	if directJID(j) {
 		seconds, known, err := d.directChatTimer(ctx, j)
-		return err != nil || !known || seconds > 0
-	}
-	if j.Server == types.GroupServer {
-		if err := d.archive.initChatTimers(ctx); err != nil {
+		if err != nil || seconds > 0 {
 			return true
 		}
+		return !known && !d.phoneMessageExplicitlyNonDisappearing(ctx, e)
+	}
+	if j.Server == types.GroupServer {
 		var seconds uint32
 		err := d.archive.db.QueryRowContext(ctx, "SELECT seconds FROM chat_timers WHERE chat=?", d.archive.mac("timer", j.String())).Scan(&seconds)
 		return (err != nil && !errors.Is(err, sql.ErrNoRows)) || seconds > 0

@@ -230,11 +230,20 @@ func (w *ownerHistoryWriter) conversation(c *waHistorySync.Conversation, j, alte
 		}
 		ambiguous = ambiguous || conflicts
 	}
-	if c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetIsParentGroup() || ambiguous || w.blocks.chats[id] || alt != "" && w.blocks.chats[alt] {
+	blocked := w.blocks.chats[id] || (alt != "" && w.blocks.chats[alt]) || (direct && w.blocks.direct)
+	if (c.GetEphemeralExpiration() != 0 || c.GetAfterReadDuration() != 0) && !blocked && !ambiguous {
+		if err := w.d.writeConversationTimer(w.ctx, w.tx, c, alternate); err != nil {
+			return err
+		}
+	}
+	if c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetAfterReadDuration() != 0 || c.GetIsParentGroup() || ambiguous || w.blocks.chats[id] || alt != "" && w.blocks.chats[alt] {
 		if err := w.markPrivacyChange(); err != nil {
 			return err
 		}
 		if ambiguous {
+			if err := w.d.invalidateTimerPair(w.ctx, w.tx, j, alternate); err != nil {
+				return err
+			}
 			w.blocks.direct = true
 			_, err := w.tx.ExecContext(w.ctx, "DELETE FROM owner_history WHERE direct=1")
 			return err
@@ -297,6 +306,9 @@ func (w *ownerHistoryWriter) conversation(c *waHistorySync.Conversation, j, alte
 	}
 	if alt == "" {
 		alt = priorPeer
+	}
+	if err = w.d.writeConversationTimer(w.ctx, w.tx, c, alternate); err != nil {
+		return err
 	}
 	data, err := sealHistory(w.box, id, savedHistoryRow{Address: address, Label: label})
 	if err != nil {

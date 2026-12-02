@@ -145,7 +145,7 @@ func TestNativeTimerStateRetentionAndRetry(t *testing.T) {
 	if err = d.rememberChatTimer(ctx, p.lid, 86400, now); err != nil {
 		t.Fatal(err)
 	}
-	d.observeConversationTimer(ctx, &waHistorySync.Conversation{ID: proto.String(p.pn.String()), EphemeralExpiration: proto.Uint32(0), EphemeralSettingTimestamp: proto.Int64(old.Unix())})
+	d.observeConversationTimer(ctx, &waHistorySync.Conversation{ID: proto.String(p.pn.String()), EphemeralExpiration: proto.Uint32(0), EphemeralSettingTimestamp: proto.Int64(old.Unix())}, types.EmptyJID)
 	m = build()
 	protect, err = d.applyChatTimer(ctx, p.pn, m)
 	if err != nil || !protect || m.GetExtendedTextMessage().GetContextInfo().GetExpiration() != 86400 {

@@ -1151,10 +1151,11 @@ test('rich references require current rich-item and message access on the select
 
 test('a requested phone-poll test distinguishes receipt from ordinary watch eligibility', async t => {
   let state;
+  let items = [];
   const s = await setup(t, (name, args) => {
     if (name !== 'whatsapp_list_message_items') return;
     if (args.start_poll_test) state = 'awaiting';
-    return Response.json({conversation_id:'chat', items:[], coverage:'partial',
+    return Response.json({conversation_id:'chat', items, coverage:'partial',
       outgoing_retention:'requires_timer_evidence',
       ...(state && {poll_test:{title:'MCPicnic test fixture',options:['First','Second'],
         expires_at:'2026-12-01T01:10:00Z',state}})
@@ -1174,6 +1175,9 @@ test('a requested phone-poll test distinguishes receipt from ordinary watch elig
   assert.equal(s.calls.at(-1).args.start_poll_test, true);
   state = 'excluded_unknown_timer';
   assert.match((await list()).structuredContent.observation_note, /received the matching test poll.*excluded/);
+  assert.match((await list()).structuredContent.observation_note, /cannot restore/);
+  items = [{kind:'poll', outgoing:true, text:'MCPicnic test fixture', options:['First','Second'], message_id:'recovered', timestamp:'2026-12-01T01:06:00Z'}];
+  assert.match((await list()).structuredContent.observation_note, /matching outgoing poll is now/);
   state = 'captured';
   assert.match((await list()).structuredContent.observation_note, /added it to this chat/);
   const before = s.calls.length;
