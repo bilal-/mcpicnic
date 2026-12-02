@@ -12,13 +12,14 @@ From `deploy/reference`, use Node.js 22 or later, npm and an account with Cloudf
 
 ```sh
 npm ci
+npm test
 npm run build
 cp wrangler.example.jsonc wrangler.jsonc
 npx wrangler login
 npx wrangler d1 create my-mcp-hub
 ```
 
-In your private copy of `wrangler.jsonc`, set the D1 database ID, the Worker name, the public HTTPS origin for the Worker and the HTTPS adapter origin. Origins have no trailing slash or path. The example uses a workers.dev hostname; a custom domain also works. Use a separate database and adapter state for each deployment. Keep both secrets out of this file.
+In your private copy of `wrangler.jsonc`, keep the `AUTH` binding and set `database_id` to the ID Wrangler returned. Set the Worker name, `HUB_ORIGIN` to the public HTTPS Worker origin and `WHATSAPP_ADAPTER_ORIGIN` to the HTTPS adapter origin. If you choose a different D1 database name, update both the configuration and the migration command below. The build stages the owner and hub migrations in `dist-migrations/`. Origins have no trailing slash or path. The example uses a workers.dev hostname; a custom domain also works. Use a separate database and adapter state for each deployment. Keep both secrets out of this file.
 
 ```sh
 npx wrangler d1 migrations apply my-mcp-hub --remote
@@ -38,7 +39,7 @@ Visit the Worker origin, sign in with your operator key, name the account and sc
 
 ## Verify and operate
 
-- With no credential, `POST /mcp` returns 401 and a protected-resource metadata URL. Try the full connection using a real Claude connector.
+- Check the two services separately. An anonymous request to the adapter’s `/healthz` returns 401. The same request from the trusted gateway with the adapter bearer returns 204. At the Worker origin, an unauthenticated `POST /mcp` returns 401 and a `WWW-Authenticate` header pointing to `/.well-known/oauth-protected-resource/mcp`. Completing Claude authorization and listing the paired account checks the full route.
 - Ask Claude which accounts it can access. To try sending, select your own “Message yourself” conversation explicitly. Only select read/send when you intend to grant the corresponding capability.
 - A lost refresh response may require reconnecting. Concurrent exchanges that see the same current token have one winner. Reusing a spent token later invalidates its authorization. Restart from Connect in Claude to issue a new grant.
 - Before scanning a new QR, choose whether to keep the delivered chat list and searchable text. Both start off. Turning on searchable text preselects 30 days and also offers 7 days. Existing connections keep their pairing choice. Use **Turn off and erase pairing history** to remove that import while keeping the account linked.

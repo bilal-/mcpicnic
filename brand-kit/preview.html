@@ -159,7 +159,7 @@
     </div>
     <img class="banner" src="./svg/social/mcpicnic-form-header.svg" alt="MCPicnic pilot invite form header" />
   </div>
-  <div class="toast" id="toast">Copied</div>
+  <div class="toast" id="toast" role="status"></div>
   <script>
     const root = document.documentElement;
     document.getElementById("themeBtn").addEventListener("click", () => {
@@ -169,10 +169,14 @@
     const toast = document.getElementById("toast");
     let timer;
     document.querySelectorAll(".swatch").forEach((el) => {
-      el.addEventListener("click", () => {
+      el.addEventListener("click", async () => {
         const hex = el.dataset.hex;
-        navigator.clipboard?.writeText(hex);
-        toast.textContent = "Copied " + hex;
+        try {
+          await navigator.clipboard.writeText(hex);
+          toast.textContent = "Copied " + hex;
+        } catch {
+          toast.textContent = "Color value: " + hex;
+        }
         toast.classList.add("show");
         clearTimeout(timer);
         timer = setTimeout(() => toast.classList.remove("show"), 1400);

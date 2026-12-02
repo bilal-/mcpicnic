@@ -11,12 +11,12 @@ go build -trimpath -o mcpicnic-whatsapp .
 
 Run a single instance of `./mcpicnic-whatsapp` with an absolute `MCPICNIC_STATE_DIR` on an encrypted volume, accessible only to its service user (mode 0700). The SQLite files contain private linked-device credentials. Encryption at rest depends on the host volume and backup configuration. Set `MCPICNIC_ADAPTER_TOKEN` to a private high-entropy bearer token of at least 32 bytes. The default address is `127.0.0.1:8788`; `MCPICNIC_LISTEN_ADDR` must specify a loopback IP. The service does not log requests, QR codes, or provider events. Importing pairing history requires a choice by the account owner.
 
-The authenticated gateway supplies `Authorization: Bearer <token>` and `X-MCPicnic-Owner` (stable identity derived on the server) on every setup request. It must strip any caller-supplied copies of those headers, authenticate the browser, and protect state-changing requests against cross-site submission. Keep the adapter behind a private gateway and disable request/response body capture at each hop. QR payloads are short-lived pairing credentials. Return them only to their authenticated owner, render them locally, and never send them to an assistant.
+The authenticated gateway supplies `Authorization: Bearer <token>` and `X-MCPicnic-Owner` (stable identity derived on the server) on every setup request. It must strip any caller-supplied copies of those headers, authenticate the browser, and protect state-changing requests against cross-site submission. Derive all `X-MCPicnic-*` headers at the gateway, including the grant and capability headers used for operations below. Keep the adapter behind a private gateway and disable request/response body capture at each hop. QR payloads are short-lived pairing credentials. Return them only to their authenticated owner, render them locally, and never send them to an assistant.
 
 | Method and path | Result |
 | --- | --- |
 | GET /healthz | 204 (bearer only) |
-| POST /v1/pairings | Send JSON `{"label":"Personal"}`. Optional `"history":{"catalogue":true,"text_days":7}` enables pairing import. Allowed text windows are 0, 7 and 30 days. Returns 201 and the first QR or terminal pairing status. One pending attempt per owner. |
+| POST /v1/pairings | Send JSON `{"label":"Personal"}`. Optional `"history":{"catalogue":true,"text_days":7}` enables pairing import. A text window of 0 saves no text. A window of 7 or 30 days requires `catalogue: true`. Omitting `history` leaves both choices off. Returns 201 and the first QR or terminal pairing status. One pending attempt per owner. |
 | GET /v1/pairings/current | Pending pairing status for the owner after a browser reload, or 204 if none is active. |
 | GET /v1/pairings/{attempt_id} | Current [pairing status](../../contracts/pairing.schema.json), including fresh challenges as they rotate. |
 | DELETE /v1/pairings/{attempt_id} | Ends a pending attempt and returns its terminal status. |
@@ -42,6 +42,8 @@ The private HTTP route is `POST /v1/connections/{connection_id}/operations/{oper
 | `search_messages` | `messaging.read` | Searches for a literal substring in eligible text, newest first. |
 | `read_thread` | `messaging.read` | Returns eligible text in a known conversation, oldest first. |
 | `send_message` | `messaging.send` | Sends up to 4,096 Unicode characters to an opaque conversation ID learned from this account. |
+
+These are the private adapter’s recent-index operations. At the MCP endpoint, the hub can combine their results with saved pairing history or a new phone request when the grant includes history access. The recent chat list is ordered by opaque conversation ID. Search matches message bodies. To find a person by name, use the contact directory.
 
 The three read operations default to 25 results and allow up to 100 per page. Pass the returned cursor with the same operation, grant, connection and search terms. All pages report partial history. A newly activated inbox can return the self thread while its message index is empty.
 
@@ -85,13 +87,19 @@ For a pin lookup, the gateway may also send `X-MCPicnic-Message-Read: 1` after c
 
 The hub registers phone-history, rich message, account administration, Status and call tools from the [WhatsApp manifest](../../contracts/examples/whatsapp.json). New actions travel through the same owner-scoped operations endpoint. Explicit history requests can download a bounded, authenticated provider response for this grant. The recent-text index remains separate. For supported actions, phone-dependent behavior, lifetimes and media limits see [WhatsApp coverage](../../contracts/whatsapp.md) and [privacy](../../PRIVACY.md).
 
-For targeted phone history, the hub forwards `X-MCPicnic-Message-Read: 1` only with recent-message access on the same account. This lets the adapter use an eligible, unexpired native message reference as the starting point for a chat-specific request. A late reply must match a live request ID and its original grant session. A timeout does not identify which device or transport caused the delay.
+For targeted phone history, the hub forwards `X-MCPicnic-Message-Read: 1` only with recent-message access on the same account. This lets the adapter use an eligible, unexpired native message reference as the starting point for a chat-specific request.
+
+For a named direct contact without an indexed message, resolve the name with `whatsapp_list_contacts` on the selected account. Pass the resulting contact handle to `whatsapp_read_history` with `chat_only: true` and the matching directory capability. The adapter can request that one conversation without a starting message. Check `request_scope`, `anchor_status` and `sync_state` before interpreting an empty page. A WhatsApp server acknowledgement records submission. Once a message arrives, call `whatsapp_request_older_history` with the same connection and conversation ID, then read that conversation again. The adapter chooses the earlier starting message. See the [WhatsApp guide](../../contracts/whatsapp.md) for the assistant-facing flow.
+
+A late reply must match a live request ID and its original grant session. A timeout does not identify which device or transport caused the delay.
 
 On the first page of a conversation, the hub sends `X-MCPicnic-History-Wait: 1` to `whatsapp_read_history`. An empty pending chat-specific read can wait up to nine seconds for the original request to complete. The status-only probe remains immediate.
 
 The hub requests content-free submission status on phone-history reads using `X-MCPicnic-History-Status: 1`. Scope and send status describe only the current grant’s temporary session. WhatsApp transport acknowledgements for incoming history notifications are handled by whatsmeow independently of permission checks on downloads.
 
 For a consented operator check, the trusted service can set `X-MCPicnic-History-Probe: start` on a single known chat read with both history-status and message-read headers. It returns just the chat request state, send status, scope and count of eligible cached messages. The `poll` form observes the same grant and chat until expiry without starting or retrying a request. Neither form returns message content, account IDs, chat IDs or participant names.
+
+For a chat attachment, use the message ID from `whatsapp_list_message_items` with `whatsapp_download_media` on the same connection and conversation. The private HTTP result contains base64 data, MIME type, size and a filename when available. The hub converts this into an MCP image, audio or embedded file resource. The limit is 1 MiB of original content. The assistant client controls how the user opens or saves the result.
 
 The hub can also request a bounded wait on targeted historical details and rich-item requests. Details use an indexed native message reference only when the adapter also receives the selected account’s message-read capability. For community members, group join requests and invite links, a provider permission refusal returns `provider_forbidden`. A provider query rejection can return `provider_request_rejected`. See the [result interpretation guide](../../contracts/whatsapp.md#interpreting-partial-or-refused-results).
 
