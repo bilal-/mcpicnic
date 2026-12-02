@@ -52,6 +52,27 @@ func (d *whatsappDevice) executeMessageAction(ctx context.Context, grant, op str
 		return d.sendAction(ctx, grant, op, in)
 	}
 	j, err := d.actionTarget(ctx, grant, in.Conversation, in.directoryJID)
+	var savedWatch bool
+	if in.shareHistoryRef && !in.StartPollTest && contactHistoryFollowup(op) && (err == nil || errors.Is(err, missing)) {
+		// Prefer the ordinary source for a known message. A restricted
+		// read may reuse a saved or contact-derived watch under its own grant.
+		ordinaryRecord := false
+		if err == nil && in.MessageID != "" {
+			_, lookupErr := d.findActionRecord(grant, d.archive.threadID(j.String()), in.MessageID)
+			ordinaryRecord = lookupErr == nil
+		}
+		if !ordinaryRecord {
+			target, lookupErr := d.savedRichWindowTarget(ctx, grant, in.Conversation)
+			if lookupErr == nil {
+				j, grant, err, savedWatch = target, d.savedItemGrant(grant), nil, true
+			} else if !errors.Is(lookupErr, missing) && err != nil {
+				return nil, lookupErr
+			} else if contactGrant, ok := d.activeContactHistoryGrant(grant, op, in); ok {
+				j, err = d.actionTarget(ctx, contactGrant, in.Conversation, in.directoryJID)
+				grant = contactGrant
+			}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -61,9 +82,12 @@ func (d *whatsappDevice) executeMessageAction(ctx context.Context, grant, op str
 		if in.StartPollTest && !directJID(j) {
 			return nil, invalid
 		}
-		scope, err := d.openActionWindow(grant, j, true)
-		if err != nil {
-			return nil, err
+		scope := actionScope{grant, cid}
+		if !savedWatch {
+			scope, err = d.openActionWindow(grant, j, true)
+			if err != nil {
+				return nil, err
+			}
 		}
 		page := d.actionItems(scope, in.Limit, in.StarredOnly)
 		if test := d.phonePollTestFor(scope, in.StartPollTest); test != nil {

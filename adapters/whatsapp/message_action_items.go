@@ -69,6 +69,9 @@ type actionRecord struct {
 }
 type actionScope struct{ grant, chat string }
 type actionWindow struct {
+	savedHeader   bool
+	savedPeer     string
+	savedExpiry   int64
 	pollTest      *phonePollTest
 	watchingSince time.Time
 	alternate     types.JID
@@ -89,7 +92,7 @@ func (s *messageActionState) prune(now time.Time) {
 		if w.pollTest != nil && !now.Before(w.pollTest.ExpiresAt) {
 			w.pollTest = nil
 		}
-		if !w.expires.After(now) {
+		if !w.expires.After(now) || (w.savedHeader && w.savedExpiry <= now.UnixMilli()) {
 			delete(s.windows, k)
 			continue
 		}
@@ -174,7 +177,7 @@ func (d *whatsappDevice) actionWindowJID(scope actionScope) (types.JID, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.prune(d.archive.now())
-	if w := s.windows[scope]; w != nil {
+	if w := s.windows[scope]; w != nil && !w.savedHeader {
 		return w.jid, true
 	}
 	return types.EmptyJID, false
@@ -497,6 +500,10 @@ func (d *whatsappDevice) refreshActionAliases(ctx context.Context, jid types.JID
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for scope, w := range s.windows {
+		if w.savedHeader && w.savedPeer != "" && w.jid == other && d.archive.threadID(jid.String()) != w.savedPeer {
+			delete(s.windows, scope)
+			continue
+		}
 		if w.jid == jid && !w.alternate.IsEmpty() && (conflictingSelf || w.alternate != other) {
 			delete(s.windows, scope)
 		} else if w.jid == other && w.alternate.IsEmpty() {

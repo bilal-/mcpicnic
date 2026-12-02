@@ -21,6 +21,10 @@ func TestObservedOperationInputs(t *testing.T) {
 		{"whatsapp_list_observed_pins", `{"conversation_id":"chat","limit":1}`, false},
 		{"whatsapp_get_chat_settings", `{"conversation_id":"chat"}`, true},
 		{"whatsapp_get_chat_settings", `{"conversation_id":"chat","archived":true}`, false},
+		{"whatsapp_request_history_items", `{"conversation_id":"chat","anchor_after":"2026-01-02T00:01:30Z"}`, true},
+		{"whatsapp_request_history_items", `{"conversation_id":"chat","anchor_after":"yesterday"}`, false},
+		{"whatsapp_request_history_items", `{"conversation_id":"chat","anchor_after":null}`, false},
+		{"whatsapp_list_message_items", `{"conversation_id":"chat","anchor_after":"2026-01-02T00:01:30Z"}`, false},
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.body))
 		r.Header.Set("Content-Type", "application/json")

@@ -59,7 +59,7 @@ async function setup(t, respond) {
       args,
       directoryCapability: headers.get('X-MCPicnic-Directory-Capability'),
       historyWait: headers.get('X-MCPicnic-History-Wait'),
-      messageRead: headers.get('X-MCPicnic-Message-Read'), richRead: headers.get('X-MCPicnic-Rich-Read')
+      messageRead: headers.get('X-MCPicnic-Message-Read'), richRead: headers.get('X-MCPicnic-Rich-Read'), contactRef: headers.get('X-MCPicnic-Contact-Reference'), historyRef: headers.get('X-MCPicnic-History-Read')
     });
     const custom = await respond?.(name, args, connection);
     if (custom) return custom;
@@ -1010,6 +1010,60 @@ test('targeted rich and detail requests negotiate wait and discard a result when
     if (name === 'whatsapp_history_details') assert.equal(s.calls.at(-1).messageRead,'1');
     revoke = true;
     assert.equal(JSON.parse((await read()).content[0].text).code,'access_denied');
+  }
+});
+
+test('saved contact reference is optional, account-scoped and rechecked after a rich-history call', async t => {
+  const op='whatsapp_request_history_items', required=apps.whatsapp.operations[op].required;
+  let narrow=false;
+  const s=await setup(t, async name => {
+    if (name !== op) return;
+    if (narrow) await s.db.prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?')
+      .bind(JSON.stringify(required),'a1').run();
+    return Response.json({history_coverage:'partial',sync_state:'received'});
+  });
+  const grant=await s.grant(await s.register(),alice,[
+    s.pick('a1',...required,'whatsapp.contacts_read'),s.pick('a2',...required)
+  ]);
+  const call=async id => (await (await s.rpc(grant.access_token,'tools/call',{
+    name:op, arguments:{connection_id:id,conversation_id:'synthetic-conversation'}
+  })).json()).result;
+  assert.equal((await call('a1')).structuredContent.sync_state,'received');
+  assert.equal(s.calls.at(-1).contactRef,'1');
+  assert.equal((await call('a2')).structuredContent.sync_state,'received');
+  assert.equal(s.calls.at(-1).contactRef,null);
+  narrow=true;
+  assert.equal(JSON.parse((await call('a1')).content[0].text).code,'access_denied');
+  narrow=false;
+  assert.equal((await call('a1')).structuredContent.sync_state,'received');
+  assert.equal(s.calls.at(-1).contactRef,null);
+});
+
+test('rich item follow-up windows require current historical and directory permission on the same account', async t => {
+  const name='whatsapp_list_message_items';
+  const base=['messaging.read','whatsapp.message_items_read'];
+  let narrow=null;
+  const s=await setup(t, async op => {
+    if (op !== name) return;
+    if (narrow) await s.db.prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?')
+      .bind(JSON.stringify(narrow),'a1').run();
+    return Response.json({items:[],coverage:'partial'});
+  });
+  const all=[...base,'whatsapp.history_read','whatsapp.contacts_read'];
+  const grant=await s.grant(await s.register(),alice,[s.pick('a1',...all),s.pick('a2',...base)]);
+  const call=async connection_id => (await (await s.rpc(grant.access_token,'tools/call',{
+    name,arguments:{connection_id,conversation_id:'synthetic'}
+  },{'X-MCPicnic-Contact-Reference':'1','X-MCPicnic-History-Read':'1'})).json()).result;
+  await call('a2');
+  assert.equal(s.calls.at(-1).contactRef,null);
+  assert.equal(s.calls.at(-1).historyRef,null);
+  for (const cap of ['whatsapp.contacts_read','whatsapp.history_read']) {
+    await s.db.prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?')
+      .bind(JSON.stringify(all),'a1').run();
+    narrow=all.filter(x=>x!==cap);
+    assert.equal(JSON.parse((await call('a1')).content[0].text).code,'access_denied');
+    assert.equal(s.calls.at(-1).contactRef,'1');
+    assert.equal(s.calls.at(-1).historyRef,'1');
   }
 });
 

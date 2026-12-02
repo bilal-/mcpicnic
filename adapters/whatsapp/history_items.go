@@ -19,15 +19,13 @@ type historyRichRequest struct {
 }
 
 func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant string, in opInput) (any, error) {
-	j, err := d.actionTarget(ctx, grant, in.Conversation, in.directoryJID)
+	j, scope, err := d.openHistoricalItemWindow(ctx, grant, &in)
 	if err != nil {
 		return nil, err
 	}
-	scope, err := d.openActionWindow(grant, j, true)
-	if err != nil {
-		return nil, err
-	}
+	grant = scope.grant
 	var anchor *types.MessageInfo
+	var refs []types.MessageInfo
 	// This operation already requires the rich-item permission on its own.
 	in.shareRichRefs = true
 	if in.MessageID != "" {
@@ -41,15 +39,28 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 	} else {
 		// This operation requires both recent-message and phone-history access.
 		// A known chat can use the same on-demand transport as an ordinary history read.
-		refs, err := d.recentHistoryReferences(ctx, grant, &in, 1)
+		limit := 1
+		if !in.AnchorAfter.IsZero() {
+			limit = historyCount + 2*actionItemCount
+		}
+		refs, err = d.recentHistoryReferences(ctx, grant, &in, limit)
 		if len(refs) > 0 {
 			anchor = &refs[0]
 		}
 		if err != nil {
 			return nil, unavailable
 		}
+		if !in.AnchorAfter.IsZero() {
+			saved, err := d.ownerHistoryAnchor(ctx, in)
+			if err != nil {
+				return nil, unavailable
+			}
+			if saved != nil {
+				refs = append(refs, *saved)
+			}
+		}
 	}
-	requestKey := d.archive.mac("rich-history-request", scope.chat, in.MessageID)
+	requestKey := d.archive.mac("rich-history-request", scope.chat, in.MessageID, in.AnchorAfter.UTC().Format(time.RFC3339Nano))
 	h := &d.historical
 	now := d.archive.now()
 	h.mu.Lock()
@@ -71,7 +82,15 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 		defer h.mu.Unlock()
 		return d.richHistoryResult(ctx, s, state, scope, in.historyWait)
 	}
-	if in.MessageID == "" {
+	if !in.AnchorAfter.IsZero() {
+		if in.MessageID == "" {
+			anchor = d.richAnchorAfter(s, chat, in.directoryAltID, refs, in.AnchorAfter)
+		}
+		if anchor == nil || anchor.Timestamp.Unix() <= in.AnchorAfter.Unix() {
+			h.mu.Unlock()
+			return map[string]string{"history_coverage": "partial", "sync_state": "failed", "request_scope": "none", "anchor_status": "unavailable"}, nil
+		}
+	} else if in.MessageID == "" {
 		anchor = s.chatHistoryAnchor(chat, in.directoryAltID, "whatsapp_request_older_history", anchor)
 	}
 	request := recentHistoryRequest()
@@ -119,6 +138,30 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return d.richHistoryResult(ctx, s, state, scope, in.historyWait)
+}
+
+// WhatsApp pages backward from a real message key. The closest eligible later
+// message maximizes the chance that the requested item fits on the first page.
+func (d *whatsappDevice) richAnchorAfter(s *historySession, chat, alternate string, refs []types.MessageInfo, after time.Time) *types.MessageInfo {
+	var closest *types.MessageInfo
+	consider := func(ref types.MessageInfo) {
+		cid := d.archive.threadID(ref.Chat.String())
+		if ref.ID == "" || ref.Timestamp.Unix() <= after.Unix() || (s.resolveChat(cid, "") != chat && cid != alternate) ||
+			s.blockedChats[cid] || s.blockedMessages[d.archive.messageID(ref.Chat.String(), ref.ID)] ||
+			(directJID(ref.Chat) && s.deletedDirect[ref.ID]) {
+			return
+		}
+		if closest == nil || ref.Timestamp.Before(closest.Timestamp) || ref.Timestamp.Equal(closest.Timestamp) && ref.ID < closest.ID {
+			closest = &ref
+		}
+	}
+	for _, ref := range refs {
+		consider(ref)
+	}
+	for _, row := range s.texts {
+		consider(row.info)
+	}
+	return closest
 }
 
 // The caller holds the history lock. Reading status never issues another phone request.

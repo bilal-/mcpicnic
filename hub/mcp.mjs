@@ -1,5 +1,5 @@
 import { apps, assistants, discoveryTool, supportedOperations } from './catalog.mjs';
-import { connections, directoryAccess, execute, failure, matches, richReferenceReads, success } from './adapters.mjs';
+import { connections, directoryAccess, execute, failure, matches, historicalItemReads, richReferenceReads, success } from './adapters.mjs';
 import { empty, hash, json, now, query, readBody, validToken } from './common.mjs';
 
 import { listJoinedGroupThreads, phoneReads, readWithHistory } from './whatsapp-history.mjs';
@@ -176,8 +176,12 @@ async function toolRequest(call, req, env, grant, fetcher) {
     return cap && !effective.includes(cap);
   })) return rpcResult(call.id, failure('access_denied'));
   if (directory.denied) return rpcResult(call.id, failure('access_denied'));
+  const historyRef = historicalItemReads.has(params.name) &&
+    ['messaging.read', 'whatsapp.message_items_read', 'whatsapp.history_read'].every(id => effective.includes(id));
   const access = {
+    historyRef,
     directoryCapability: directory.capability,
+    contactRef: (params.name === 'whatsapp_request_history_items' || historyRef) && effective.includes('whatsapp.contacts_read'),
     messageRead: effective.includes('messaging.read'),
     richRead: effective.includes('messaging.read') && effective.includes('whatsapp.message_items_read')
   };
@@ -197,6 +201,8 @@ async function toolRequest(call, req, env, grant, fetcher) {
     const needed = [...row.operations.get(params.name).required, ...row.operations.get(operation).required];
     if (includeIndex) needed.push('messaging.read');
     if (directory.capability) needed.push(directory.capability);
+    if (access.historyRef) needed.push('messaging.read', 'whatsapp.message_items_read', 'whatsapp.history_read');
+    if (access.contactRef) needed.push('whatsapp.contacts_read');
     if (['whatsapp_read_history', 'whatsapp_history_details'].includes(operation) && access.messageRead) needed.push('messaging.read');
     if (access.richRead && richReferenceReads.has(operation)) needed.push('messaging.read', 'whatsapp.message_items_read');
     return needed.every(id => allowed.includes(id));
@@ -205,7 +211,7 @@ async function toolRequest(call, req, env, grant, fetcher) {
     // A recent-index read may precede this call. The phone can then take seconds to reply.
     if (!(await mayReturnHistory(operation))) return failure('access_denied');
     const result = await execute(env, grant, row, operation, phoneArgs, fetcher, access);
-    if ((delayedHistoryReads.has(operation) || (access.richRead && richReferenceReads.has(operation))) && !(await mayReturnHistory(operation))) return failure('access_denied');
+    if ((access.historyRef || delayedHistoryReads.has(operation) || (access.richRead && richReferenceReads.has(operation))) && !(await mayReturnHistory(operation))) return failure('access_denied');
     return result;
   }
   const historyList = 'whatsapp_list_history_chats';
@@ -226,7 +232,7 @@ async function toolRequest(call, req, env, grant, fetcher) {
   }
   if (row.app_id === 'whatsapp' && params.name === historyList && !args.cursor)
     return rpcResult(call.id, await includeIndexedChats(await callHistory(historyList, args)));
-  if (row.app_id === 'whatsapp' && (delayedHistoryReads.has(params.name) || (access.richRead && richReferenceReads.has(params.name))))
+  if (row.app_id === 'whatsapp' && (access.historyRef || delayedHistoryReads.has(params.name) || (access.richRead && richReferenceReads.has(params.name))))
     return rpcResult(call.id, await callHistory(params.name, args));
   if (phoneName && row.operations.has(phoneName) && row.operations.get(phoneName).required.every(id => effective.includes(id))) {
     const result = await readWithHistory(params.name, args, callRequested, phoneArgs => callHistory(phoneName, phoneArgs), groupsAllowed);

@@ -47,9 +47,13 @@ func TestExcludedPhonePollRecoveredByAuthorizedLaterAnchor(t *testing.T) {
 		t.Fatal("withheld live payload was stored")
 	}
 
-	addAnchorText(t, d, chat, "later", now, false)
 	request := target
-	request.MessageID = d.archive.messageID(chat.String(), "later")
+	request.AnchorAfter = at
+	noAnchor := call("reader", "whatsapp_request_history_items", request).(map[string]string)
+	if noAnchor["request_scope"] != "none" || noAnchor["anchor_status"] != "unavailable" || d.historical.peer.(*fixtureHistoryPeer).ids != 0 {
+		t.Fatal("missing later anchor must not dispatch a phone request")
+	}
+	addAnchorText(t, d, chat, "later", now, false)
 	call("reader", "whatsapp_request_history_items", request)
 	peer := d.historical.peer.(*fixtureHistoryPeer)
 	if anchor := peer.last.GetProtocolMessage().GetPeerDataOperationRequestMessage().GetHistorySyncOnDemandRequest(); anchor.GetOldestMsgID() != "later" || anchor.GetChatJID() != chat.String() {

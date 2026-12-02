@@ -109,6 +109,13 @@ func (d *whatsappDevice) ownerImportEnabled() bool {
 	return p != nil && p.Catalogue
 }
 func (d *whatsappDevice) purgeOwnerHistoryLocked(ctx context.Context) error {
+	d.actions.mu.Lock()
+	for scope, w := range d.actions.windows {
+		if w.savedHeader {
+			delete(d.actions.windows, scope)
+		}
+	}
+	d.actions.mu.Unlock()
 	_, err := d.archive.db.ExecContext(ctx, "DELETE FROM owner_history")
 	// Destroy the private key even if deleting the ciphertext failed.
 	rmErr := os.Remove(filepath.Join(d.archive.dir, "owner-history.key"))
@@ -180,15 +187,24 @@ func (d *whatsappDevice) ownerHistoryPage(ctx context.Context, includeText bool)
 func (d *whatsappDevice) ownerHistoryAnchor(ctx context.Context, in opInput) (*types.MessageInfo, error) {
 	d.ownerHistoryMu.Lock()
 	defer d.ownerHistoryMu.Unlock()
-	if !d.ownerImportEnabled() || in.Conversation == "" {
+	policy := d.ownerHistoryPolicy.Load()
+	if policy == nil || !policy.Catalogue || in.Conversation == "" {
 		return nil, nil
 	}
 	var id string
 	var data []byte
 	var ts int64
 	now := d.archive.now().UnixMilli()
+	// The normal history page starts at the oldest stored reference. A
+	// timestamp-constrained request can also use a still-retained text key.
+	after := int64(0)
+	allowText := false
+	if !in.AnchorAfter.IsZero() {
+		after = in.AnchorAfter.Truncate(time.Second).UnixMilli()
+		allowText = policy.TextDays > 0
+	}
 	err := d.archive.db.QueryRowContext(ctx, `SELECT a.id,a.ts,a.data FROM owner_history a JOIN owner_history c ON c.id=a.chat AND c.kind='chat' AND c.expires>?
- WHERE a.kind='anchor' AND a.expires>? AND (c.chat IN (?,?) OR (c.peer!='' AND c.peer IN (?,?))) ORDER BY a.ts,a.id LIMIT 1`, now, now, in.Conversation, in.directoryAltID, in.Conversation, in.directoryAltID).Scan(&id, &ts, &data)
+        WHERE (a.kind='anchor' OR (? AND a.kind='text')) AND a.ts>? AND a.expires>? AND (c.chat IN (?,?) OR (c.peer!='' AND c.peer IN (?,?))) ORDER BY a.ts,a.id LIMIT 1`, now, allowText, after, now, in.Conversation, in.directoryAltID, in.Conversation, in.directoryAltID).Scan(&id, &ts, &data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

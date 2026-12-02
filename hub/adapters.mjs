@@ -1,6 +1,9 @@
 import { hash, readBody, validConnection } from './common.mjs';
 import { apps } from './catalog.mjs';
 
+export const historicalItemReads = new Set([
+  'whatsapp_list_message_items', 'whatsapp_poll_results', 'whatsapp_download_media', 'get_message_receipt'
+]);
 export const richReferenceReads = new Set([
   'whatsapp_read_history', 'whatsapp_request_older_history', 'whatsapp_history_details',
   'whatsapp_request_history_items', 'get_message_receipt'
@@ -23,6 +26,11 @@ async function whatsappRequest(env, subject, path, fetcher, grant, body, access 
     (operation === 'whatsapp_history_details' && body?.conversation_id))) headers['X-MCPicnic-History-Wait'] = '1';
   if (['whatsapp_read_history','whatsapp_search_history','whatsapp_list_history_chats'].includes(operation))
     headers['X-MCPicnic-History-Status'] = '1';
+  if (historicalItemReads.has(operation) && access.historyRef)
+    headers['X-MCPicnic-History-Read'] = '1';
+  if (access.contactRef && ((operation === 'whatsapp_request_history_items' && access.richRead) ||
+      (historicalItemReads.has(operation) && access.historyRef)))
+    headers['X-MCPicnic-Contact-Reference'] = '1';
   if (access.richRead && richReferenceReads.has(operation))
     headers['X-MCPicnic-Rich-Read'] = '1';
   if (access.messageRead && ['whatsapp_list_observed_pins', 'whatsapp_read_history', 'whatsapp_request_older_history', 'whatsapp_history_details'].includes(operation))

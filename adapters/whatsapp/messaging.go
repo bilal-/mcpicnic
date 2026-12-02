@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -77,10 +78,27 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 			return result, err
 		}
 		source := d.richReceiptSource(grant, in.Conversation, in.directoryAltID, in.MessageID)
-		if source.chat.IsEmpty() {
-			return result, nil
+		if !source.chat.IsEmpty() {
+			return d.archive.messageReceiptWithSource(ctx, grant, d.archive.threadID(source.chat.String()), in.MessageID, source)
 		}
-		return d.archive.messageReceiptWithSource(ctx, grant, d.archive.threadID(source.chat.String()), in.MessageID, source)
+		if in.shareHistoryRef {
+			j, lookupErr := d.savedRichWindowTarget(ctx, grant, in.Conversation)
+			if lookupErr == nil {
+				scoped := d.savedItemGrant(grant)
+				canonical := d.archive.threadID(j.String())
+				if source := d.richReceiptSource(scoped, canonical, "", in.MessageID); !source.chat.IsEmpty() {
+					return d.archive.messageReceiptWithSource(ctx, scoped, d.archive.threadID(source.chat.String()), in.MessageID, source)
+				}
+			} else if !errors.Is(lookupErr, missing) {
+				return nil, lookupErr
+			}
+		}
+		if contactGrant, ok := d.activeContactHistoryGrant(grant, op, in); ok {
+			if source := d.richReceiptSource(contactGrant, in.Conversation, in.directoryAltID, in.MessageID); !source.chat.IsEmpty() {
+				return d.archive.messageReceiptWithSource(ctx, contactGrant, d.archive.threadID(source.chat.String()), in.MessageID, source)
+			}
+		}
+		return result, nil
 	}
 	if op != "send_message" {
 		return d.archive.read(ctx, self, grant, op, in)

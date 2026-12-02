@@ -33,10 +33,13 @@ var (
 var denied = &opError{Code: "access_denied", Message: "A valid grant for this operation is required.", status: 403}
 
 type opInput struct {
-	shareRichRefs bool
-	anchorStatus  string
-	historyProbe  string
-	historyWait   time.Duration
+	shareContactRef bool
+	shareHistoryRef bool
+	AnchorAfter     time.Time
+	shareRichRefs   bool
+	anchorStatus    string
+	historyProbe    string
+	historyWait     time.Duration
 	actionInput
 	accountActionInput
 	feedInput
@@ -96,6 +99,7 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 	case "whatsapp_search_history":
 		fields["query"] = &in.Query
 	case "whatsapp_request_history_items":
+		fields["anchor_after"] = &in.AnchorAfter
 		fields["message_id"] = &in.MessageID
 		fields["conversation_id"] = &in.Conversation
 	case "whatsapp_read_history", "whatsapp_request_older_history":
@@ -160,6 +164,9 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 		delete(fields, name)
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil || string(raw) == "null" || json.Unmarshal(raw, dest) != nil {
+			return in, invalid
+		}
+		if name == "anchor_after" && in.AnchorAfter.Unix() <= 0 {
 			return in, invalid
 		}
 		if name == "cursor" && in.Cursor == "" {
@@ -252,6 +259,22 @@ func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
 			}
 		default:
 			err = denied
+		}
+	}
+	if values := r.Header.Values("X-MCPicnic-History-Read"); len(values) > 0 {
+		if !contactHistoryFollowup(op) || len(values) != 1 || values[0] != "1" {
+			err = denied
+		} else {
+			in.shareHistoryRef = true
+		}
+	}
+	if values := r.Header.Values("X-MCPicnic-Contact-Reference"); len(values) > 0 {
+		isRequest := op == "whatsapp_request_history_items" && in.shareRichRefs
+		isFollowup := contactHistoryFollowup(op) && in.shareHistoryRef
+		if (!isRequest && !isFollowup) || len(values) != 1 || values[0] != "1" {
+			err = denied
+		} else {
+			in.shareContactRef = true
 		}
 	}
 	if values := r.Header.Values("X-MCPicnic-History-Status"); len(values) > 0 {

@@ -97,6 +97,15 @@ func TestOwnerImportRestartAndRetention(t *testing.T) {
 	if err != nil || a == nil || a.ID != "old-anchor" {
 		t.Fatal(a, err)
 	}
+	in.AnchorAfter = now.Add(-2 * time.Hour)
+	if later, err := d.ownerHistoryAnchor(ctx, in); err != nil || later == nil || later.ID != "eligible-key" {
+		t.Fatal("expected the later retained reference", later, err)
+	}
+	in.AnchorAfter = now.Add(-time.Hour)
+	if later, err := d.ownerHistoryAnchor(ctx, in); err != nil || later != nil {
+		t.Fatal("an equally old or disappearing message cannot anchor recovery", later, err)
+	}
+
 	now = now.Add(7 * 24 * time.Hour)
 	cs, ts = ownerRows(t, d)
 	if len(cs) != 2 || len(ts) != 0 {
