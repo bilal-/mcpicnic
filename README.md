@@ -5,17 +5,25 @@
   <img src="brand-kit/raster/social/mcpicnic-readme-header-light@2x.png" alt="MCPicnic" width="960">
 </picture>
 
-Connect an app account once. Choose which assistants can use it and what each one can do. MCPicnic publishes the approved tools through a single Model Context Protocol endpoint.
+MCPicnic is an open-source hub for connecting assistants to your apps through one Model Context Protocol (MCP) endpoint. Pair an app account once, then choose which accounts and actions each assistant can access. You can revoke an assistant while keeping the app paired.
 
 ## Try WhatsApp with Claude
 
-The hosted pilot accepts invited Google accounts. Open [Your connections](https://mcpicnic.com/connections), link WhatsApp from your phone, then add `https://mcpicnic.com/mcp` as a custom connector in Claude. Approve the accounts and actions you want to share. The [tester guide](https://mcpicnic.com/guide) walks through your first self-chat test and revocation.
+The hosted pilot supports personal WhatsApp accounts and Claude. Access is invite-only and uses Google sign-in. You can link more than one WhatsApp number. [Request an invitation](https://mcpicnic.com/) or follow the [tester guide](https://mcpicnic.com/guide).
 
-Before scanning a new WhatsApp QR, choose whether to save the chats your phone supplies. Saving the chat list and saving searchable text are both off initially. If you turn on searchable text, the suggested window is 30 days from each message’s original date. You can choose 7 days instead. The import survives a restart and you can erase it from **Your connections**.
+1. Sign in to [Your connections](https://mcpicnic.com/connections). Name the WhatsApp account and scan the QR code from **Linked devices** on your phone.
+2. In Claude, add `https://mcpicnic.com/mcp` as a custom connector and choose **Connect**. Approve the account and permissions you want Claude to use. **Read only** is a good starting point to try the examples below.
+3. Ask Claude, “Which WhatsApp accounts can you see, and what can you do with each?” You can then ask for WhatsApp directly.
 
-You can link multiple WhatsApp numbers and choose a different set of actions for each assistant and account. The WhatsApp adapter can request phone history, search messages, open community subgroups, handle supported attachments, reply, react, manage groups and channels, work with polls, and observe or publish Status. The full chat list, earlier call records and Status history can remain unavailable even when earlier messages and attachments open in a known chat. With read access, ask Claude, “Which WhatsApp accounts can you see, and what can you do with each?” To test older messages, search for a distinctive phrase from a chat included in the pairing import or returned by the phone.
+| Try asking Claude | What to expect |
+| --- | --- |
+| “Read my recent WhatsApp messages with [contact], then show me the three before those.” | Claude can find the named contact, request that direct chat from the phone, and page back from an available message. WhatsApp decides which history it supplies. |
+| “Find the image in [chat] and open it.” | With message-item and media access, Claude can retrieve an available attachment up to 1 MiB. For an older file, it may need phone-history access as well. A link to a private document still requires access to the service hosting it. |
+| “Show me my WhatsApp groups.” | The group directory can return joined groups even when the phone has supplied only part of your message history. |
 
-**Pilot results.** Claude retrieved older group messages and downloaded an image from that group. In a direct chat with no saved messages, Claude used the contact name to retrieve one message from the phone and then paged back to earlier texts. A phone-sent poll reached the linked device, but MCPicnic excluded it because its disappearing-message setting was unknown. The live recheck could resolve the chat but found no later eligible message to page back from. The poll tally and delivery/read receipts on that poll remain unverified. See the [WhatsApp feature guide and live checks](contracts/whatsapp.md#pilot-verification) and [privacy and retention](PRIVACY.md).
+**What gets saved?** Before scanning, you can opt in to saving the chat list and eligible texts WhatsApp supplies during pairing. Both choices start off. Enabling searchable text preselects 30 days from each message’s original date, with a 7-day option. Searching or reading the recent index starts a separate 7-day index of eligible new texts. You can erase the pairing import from **Your connections**. [Privacy and retention](PRIVACY.md)
+
+**What has worked on a real account?** Claude retrieved older direct and group texts, paged backward in a named direct chat, and downloaded a group image. Coverage varies by chat and feature. An empty result can mean the linked device lacks usable history. [WhatsApp capabilities, limits and pilot results](contracts/whatsapp.md#pilot-verification)
 
 ## Self-host
 
@@ -36,7 +44,8 @@ Follow the [contributor guide](CONTRIBUTING.md) for registration, routing and ac
 
 ```sh
 uv run contracts/check.py
-(cd adapters/whatsapp && go test -race ./...)
+(cd adapters/whatsapp && go test -race ./... && go vet ./...)
+(cd deploy/reference && npm ci && npm run build && npm test)
 ```
 
 ## Roadmap

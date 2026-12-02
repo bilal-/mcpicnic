@@ -2,7 +2,7 @@
 
 Complete vector, raster, favicon, desktop app icon, social banner, and design-token package for **MCPicnic**, the short name for **Model Context Picnic**, an open-source hub that connects tools to assistants with scoped permissions.
 
-Open [`preview.html`](./preview.html) in any browser for an interactive visual specimen of every asset at light, dark, and 16 px scales.
+Open [`preview.html`](./preview.html) in any browser to compare light and dark marks, inspect the icon at 16–96 px and copy palette colors.
 
 Miambi Consulting LLC owns the MCPicnic brand. It operates as [Miambi](https://miambi.ai/) and supports open-source developers. See the [brand usage guidelines](../TRADEMARKS.md).
 
@@ -49,6 +49,8 @@ Miambi Consulting LLC owns the MCPicnic brand. It operates as [Miambi](https://m
 
 ### HTML `<head>` Favicons & Webmanifest
 
+Copy the contents of `raster/favicon/` to your website’s public root, including the Android icons referenced by the manifest.
+
 ```html
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 <link rel="icon" href="/favicon.ico" sizes="48x48" />
@@ -74,12 +76,14 @@ Use these relative paths in the repository-root README.
 
 ### React / TSX Inline Mark
 
-Import [`tokens/MCPicnicMark.tsx`](./tokens/MCPicnicMark.tsx):
+The [React component](./tokens/MCPicnicMark.tsx) has a named export. Adjust the import path relative to your component.
 
 ```tsx
-<MCPicnicMark size={24} variant="light" />
-<MCPicnicMark size={24} variant="dark" />
-<MCPicnicMark size={16} variant="mono" className="text-current" />
+import { MCPicnicMark } from "./brand-kit/tokens/MCPicnicMark";
+
+export function ProjectIcon() {
+  return <MCPicnicMark size={24} variant="light" aria-label="MCPicnic" />;
+}
 ```
 
 ---

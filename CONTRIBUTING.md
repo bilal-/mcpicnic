@@ -2,6 +2,8 @@
 
 A member can link several accounts for one app. Each assistant authorization can cover a different set of those accounts. The hub checks the grant on each tool call. Use the two-app, two-assistant case in the [hub tests](deploy/reference/hub.test.mjs) as a small working example of this mapping.
 
+Start with the [adapter protocol](contracts/protocol.md) for how connections, grants, discovery and tool results fit together. The current registry ships one app (WhatsApp) and one assistant (Claude). Adding a manifest is one step in registering an integration.
+
 ## App adapters
 
 1. Add an app manifest alongside the [existing manifests](contracts/examples/). Give the app a stable ID. Describe every capability in language a member can use to decide whether to approve it. Associate each operation with all the capabilities it requires.
@@ -16,7 +18,15 @@ Add an assistant manifest with its supported operations and setup URL. Register 
 
 The hosted consent UI asks the hub which actions the particular assistant can use for each account. A second app can issue the same internal account ID as the first. The hub uses an app-qualified ID when routing future providers and preserves existing WhatsApp connection IDs.
 
+## Testing discovery and results
+
+Use two accounts with different grants. Check that MCP `tools/list` advertises a tool once if either account can use it. Then call `list_inboxes` with `{"include_coverage":true}` and compare each account’s `permissions` and each feature’s `allowed_operations`. Call the tool directly on the account that lacks permission and verify the hub denies it.
+
+For paginated reads, exercise empty, partial and multi-page results with synthetic data. Check the order within each source, duplicate IDs when sources overlap, and what the client sees when the provider times out. For downloads, test the bytes and MIME type in the MCP response as well as what the intended assistant can open. The [WhatsApp pilot checks](contracts/whatsapp.md#pilot-verification) distinguish handset observations from tests with fixtures.
+
 ## Running the checks
+
+From the repository root, use `uv`, npm with Node.js 22 or later, and the Go version declared in the [adapter module](adapters/whatsapp/go.mod). The SQLite adapter tests require CGO and a C compiler.
 
 ```sh
 uv run contracts/check.py
