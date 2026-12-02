@@ -50,11 +50,14 @@ type historySession struct {
 	bytes                             int
 }
 type olderRequest struct {
-	alternateSent bool // A timed-out direct conversation may try its other verified address once.
-	send          *historySendAttempt
-	attempts      int
-	anchor, state string
-	until         time.Time
+	providerStatus             string
+	providerStatusInconclusive bool
+	withoutMessageKey          bool // An ordinary on-demand request for a grant-bound contact.
+	alternateSent              bool // A timed-out direct conversation may try its other verified address once.
+	send                       *historySendAttempt
+	attempts                   int
+	anchor, state              string
+	until                      time.Time
 }
 
 type historyState struct {
@@ -128,8 +131,10 @@ func probeChatHistory(s *historySession, in opInput, now time.Time) historyProbe
 }
 
 type historicalTexts struct {
-	Source       string `json:"history_source,omitempty"`
-	AnchorStatus string `json:"anchor_status,omitempty"`
+	ProviderHistoryStatus string `json:"provider_history_status,omitempty"`
+	PairingChatStatus     string `json:"pairing_chat_status,omitempty"`
+	Source                string `json:"history_source,omitempty"`
+	AnchorStatus          string `json:"anchor_status,omitempty"`
 	historyState
 	historyDiagnostics
 	Messages []message `json:"messages"`
@@ -255,17 +260,21 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 	if grant == "" {
 		return nil, denied
 	}
-	// A directory handle still requires its companion directory permission.
-	if _, ok := handleDirectory(in.Conversation); ok {
+	// Only a verified direct-contact handle can initiate history without a message key.
+	var contactTarget types.JID
+	if k, ok := handleDirectory(in.Conversation); ok {
 		if err := d.archive.resolveDirectory(grant, &in); err != nil {
 			return nil, err
 		}
 		if in.directoryExpired {
 			return nil, missing
 		}
-		if j, err := types.ParseJID(in.directoryJID); err == nil && directJID(j) && d.directory != nil {
-			if alt, err := d.directory.alternate(ctx, j); err == nil && directJID(alt) && alt.Server != j.Server {
-				in.directoryAltID = d.archive.threadID(alt.ToNonAD().String())
+		if j, err := types.ParseJID(in.directoryJID); err == nil && directJID(j) {
+			if k.cap == "whatsapp.contacts_read" && in.ChatOnly && op == "whatsapp_read_history" && in.historyProbe == "" {
+				contactTarget = j
+			}
+			if alt, err := d.verifiedHistoryAlternate(ctx, j); err == nil && !alt.IsEmpty() {
+				in.directoryAltID = d.archive.threadID(alt.String())
 			}
 		}
 	}
@@ -336,6 +345,7 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 		return nil, err
 	}
 	originalChat := in.Conversation
+	verifiedPair := in.directoryAltID
 	in.Conversation = s.resolveChat(originalChat, in.directoryAltID)
 	if in.Conversation != originalChat && in.Conversation == in.directoryAltID {
 		in.directoryAltID = originalChat
@@ -360,6 +370,11 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 			masked.historyDiagnostics = historyDiagnostics{"none", "not_sent"}
 		}
 		return masked, nil
+	}
+	if targeted && verifiedPair != "" && (s.conflictingHistoryPeer(originalChat, verifiedPair) || s.conflictingHistoryPeer(verifiedPair, originalChat)) {
+		d.expireHistoryLocked(grant, s)
+		h.mu.Unlock()
+		return nil, unavailable
 	}
 	if in.historyProbe == "" && !in.ChatOnly {
 		d.consumeOfferedHistoryLocked(grant, s)
@@ -394,21 +409,40 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 			}
 		}
 	}
-	// A contact can exist without any known message. For a chat-only read,
-	// report cached texts or the missing anchor without starting account sync.
-	if in.ChatOnly && anchor == nil && s.requestForChat(in.Conversation, in.directoryAltID) == nil {
-		defer h.mu.Unlock()
-		page, err := d.historyResult(s, grant, op, in)
-		if err != nil {
-			return nil, err
+	// A previously returned contact handle identifies a real peer even when the
+	// linked device has no local message keys. WhatsApp Web's ordinary
+	// on-demand request omits the unavailable oldest-message fields.
+	if in.ChatOnly && anchor == nil {
+		previous := s.requestForChat(in.Conversation, in.directoryAltID)
+		if previous != nil && previous.withoutMessageKey && in.historyStatus {
+			in.anchorStatus = "not_required"
 		}
-		result := page.(historicalTexts)
-		result.historyDiagnostics = historyDiagnostics{"none", "not_sent"}
-		result.State = "not_requested"
-		if len(result.Messages) > 0 {
-			result.State = "received"
+		if previous == nil {
+			page, err := d.historyResult(s, grant, op, in)
+			if err != nil {
+				h.mu.Unlock()
+				return nil, err
+			}
+			result := page.(historicalTexts)
+			if contactTarget.IsEmpty() || in.Cursor != "" || len(result.Messages) > 0 || len(s.older) >= 16 {
+				h.mu.Unlock()
+				result.historyDiagnostics = historyDiagnostics{"none", "not_sent"}
+				result.State = "not_requested"
+				if len(result.Messages) > 0 {
+					result.State = "received"
+				}
+				return result, nil
+			}
+			chatID = in.Conversation
+			earlier = &olderRequest{withoutMessageKey: true, state: "pending", until: now.Add(historyResponseWindow), attempts: 1}
+			s.older[chatID] = earlier
+			if in.historyStatus {
+				in.anchorStatus = "not_required"
+			}
+			request = contactHistoryRequest(contactTarget, in.Limit)
+			typ = waE2E.HistorySyncType_ON_DEMAND
+			purpose = "history-older:" + chatID
 		}
-		return result, nil
 	}
 	if anchor != nil {
 		chatID = in.Conversation
@@ -531,7 +565,7 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 			if h.sessions[grant] != s || !d.archive.now().Before(s.expires) || earlier != nil && s.older[chatID] != earlier {
 				return
 			}
-			d.mergeHistory(s, blob, chatID, in.directoryAltID)
+			d.mergeHistoryResponse(s, blob, chatID, in.directoryAltID, earlier)
 			if earlier != nil {
 				earlier.state = "received"
 			} else {
@@ -649,7 +683,12 @@ func (d *whatsappDevice) historyResult(s *historySession, grant, op string, in o
 		return out, nil
 	}
 
-	out := historicalTexts{AnchorStatus: in.anchorStatus, historyState: state, historyDiagnostics: s.diagnostics(in), Messages: []message{}}
+	out := historicalTexts{PairingChatStatus: in.pairingChatStatus, AnchorStatus: in.anchorStatus, historyState: state, historyDiagnostics: s.diagnostics(in), Messages: []message{}}
+	if op == "whatsapp_read_history" && !s.blockedChats[in.Conversation] && !s.blockedChats[in.directoryAltID] {
+		if req := s.requestForChat(in.Conversation, in.directoryAltID); req != nil && req.state == "received" && !req.providerStatusInconclusive {
+			out.ProviderHistoryStatus = req.providerStatus
+		}
+	}
 	list := []historicalText{}
 	query := strings.ToLower(in.Query)
 	for _, t := range s.texts {
@@ -685,6 +724,34 @@ func (d *whatsappDevice) historyResult(s *historySession, grant, op string, in o
 	return out, nil
 }
 func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.HistorySync, onlyChat, verifiedAlternate string) {
+	d.mergeHistoryResponse(s, blob, onlyChat, verifiedAlternate, nil)
+}
+
+// Only an explicit boundary in a targeted and correlated phone response
+// describes this chat. The protobuf default is zero, which also means "more".
+func (r *olderRequest) observeHistoryBoundary(c *waHistorySync.Conversation) {
+	if r.providerStatusInconclusive {
+		return
+	}
+	var status string
+	if c.EndOfHistoryTransferType != nil {
+		switch c.GetEndOfHistoryTransferType() {
+		case waHistorySync.Conversation_COMPLETE_BUT_MORE_MESSAGES_REMAIN_ON_PRIMARY, waHistorySync.Conversation_COMPLETE_ON_DEMAND_SYNC_BUT_MORE_MSG_REMAIN_ON_PRIMARY:
+			status = "more_on_phone"
+		case waHistorySync.Conversation_COMPLETE_AND_NO_MORE_MESSAGE_REMAIN_ON_PRIMARY:
+			status = "no_more_on_phone"
+		case waHistorySync.Conversation_COMPLETE_ON_DEMAND_SYNC_WITH_MORE_MSG_ON_PRIMARY_BUT_NO_ACCESS:
+			status = "more_on_phone_access_denied"
+		}
+	}
+	if status == "" || (r.providerStatus != "" && r.providerStatus != status) {
+		r.providerStatusInconclusive = true
+		return
+	}
+	r.providerStatus = status
+}
+
+func (d *whatsappDevice) mergeHistoryResponse(s *historySession, blob *waHistorySync.HistorySync, onlyChat, verifiedAlternate string, request *olderRequest) {
 	defer s.wakeReaders()
 	if onlyChat != "" && (s.blockedChats[onlyChat] || s.blockedChats[verifiedAlternate]) {
 		return
@@ -694,7 +761,7 @@ func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.His
 		if s.expired {
 			return
 		}
-		jid, err := types.ParseJID(c.GetID())
+		jid, err := types.ParseJID(canonicalHistoryAddress(c.GetID()))
 		if err != nil || jid.Device != 0 || len(jid.User) > 128 || jid.User == "" || (!directJID(jid) && jid.Server != types.GroupServer) {
 			continue
 		}
@@ -705,6 +772,10 @@ func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.His
 		altID := ""
 		if !alt.IsEmpty() {
 			altID = d.archive.threadID(alt.String())
+		}
+		if conflictingTargetPair(onlyChat, verifiedAlternate, id, altID) {
+			d.expireHistoryLocked(s.grant, s)
+			return
 		}
 		prior := s.chats[id]
 		protected := c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetAfterReadDuration() != 0 || c.GetIsParentGroup()
@@ -717,7 +788,7 @@ func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.His
 		if ambiguous || conflict {
 			_ = d.archive.withTimerWrite(func() error { return d.invalidateTimerPair(context.Background(), d.archive.db, jid, alt) })
 		}
-		if (ambiguous && (prior.alternate != "" || s.aliases[id] != "")) || conflict {
+		if (ambiguous && (onlyChat != "" || prior.alternate != "" || s.aliases[id] != "")) || conflict {
 			// Existing content cannot safely be returned through a re-bound
 			// or ambiguous address in this short-lived session.
 			d.expireHistoryLocked(s.grant, s)
@@ -772,7 +843,10 @@ func (d *whatsappDevice) mergeHistory(s *historySession, blob *waHistorySync.His
 		chat.thread, chat.jid = thread{id, bounded(label, 192)}, jid
 		s.chats[id] = chat
 		matchesMessage := func(raw string) bool {
-			return raw == "" || raw == c.GetID() || (!alt.IsEmpty() && raw == alt.String())
+			return matchesSnapshotAddress(raw, c.GetID(), alt)
+		}
+		if request != nil && !ambiguous {
+			request.observeHistoryBoundary(c)
 		}
 		for _, entry := range c.GetMessages() {
 			w := entry.GetMessage()
@@ -898,6 +972,7 @@ func (d *whatsappDevice) removeHistoricalChat(s *historySession, id string) {
 	}
 }
 func (d *whatsappDevice) forgetHistoryChat(j types.JID) {
+	j = d.chatJID(j)
 	d.forgetOwnerItem(j, "", true)
 	h := &d.historical
 	h.mu.Lock()
@@ -905,7 +980,7 @@ func (d *whatsappDevice) forgetHistoryChat(j types.JID) {
 	if len(h.sessions) == 0 || j.IsEmpty() {
 		return
 	}
-	id := d.archive.threadID(d.chatJID(j).String())
+	id := d.archive.threadID(j.String())
 	for grant, s := range h.sessions {
 		if len(s.blockedChats) >= 1024 {
 			d.expireHistoryLocked(grant, s)
@@ -927,6 +1002,7 @@ func (d *whatsappDevice) forgetHistoryChat(j types.JID) {
 	}
 }
 func (d *whatsappDevice) forgetHistoryMessage(j types.JID, native string) {
+	j = d.chatJID(j)
 	if native != "" && len(native) <= 256 {
 		d.forgetOwnerItem(j, native, false)
 	}
@@ -936,7 +1012,7 @@ func (d *whatsappDevice) forgetHistoryMessage(j types.JID, native string) {
 	if len(h.sessions) == 0 || native == "" || len(native) > 256 || j.IsEmpty() {
 		return
 	}
-	id := d.archive.messageID(d.chatJID(j).String(), native)
+	id := d.archive.messageID(j.String(), native)
 	for grant, s := range h.sessions {
 		if len(s.blockedMessages) >= 5000 {
 			d.expireHistoryLocked(grant, s)
@@ -1013,7 +1089,7 @@ func historyConversationAlternate(c *waHistorySync.Conversation, j types.JID) ty
 	}
 	var raw string
 	if j.Server == types.DefaultUserServer {
-		if c.GetPnJID() != "" && c.GetPnJID() != j.String() {
+		if c.GetPnJID() != "" && canonicalHistoryAddress(c.GetPnJID()) != j.String() {
 			return types.EmptyJID
 		}
 		raw = c.GetLidJID()
@@ -1021,7 +1097,7 @@ func historyConversationAlternate(c *waHistorySync.Conversation, j types.JID) ty
 		if c.GetLidJID() != "" && c.GetLidJID() != j.String() {
 			return types.EmptyJID
 		}
-		raw = c.GetPnJID()
+		raw = canonicalHistoryAddress(c.GetPnJID())
 	}
 	alt, err := types.ParseJID(raw)
 	if err != nil || alt.Device != 0 || !directJID(alt) || alt.Server == j.Server || len(alt.User) > 128 {
@@ -1031,13 +1107,9 @@ func historyConversationAlternate(c *waHistorySync.Conversation, j types.JID) ty
 }
 
 func matchesHistoryJID(c *waHistorySync.Conversation, raw string) bool {
-	if raw == "" || raw == c.GetID() {
-		return true
-	}
-	j, err := types.ParseJID(c.GetID())
+	j, err := types.ParseJID(canonicalHistoryAddress(c.GetID()))
 	if err != nil {
 		return false
 	}
-	alt := historyConversationAlternate(c, j)
-	return !alt.IsEmpty() && raw == alt.String()
+	return matchesSnapshotAddress(raw, c.GetID(), historyConversationAlternate(c, j))
 }

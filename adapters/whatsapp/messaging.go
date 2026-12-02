@@ -56,14 +56,12 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 		if err != nil {
 			return nil, missing
 		}
-		if directJID(jid) {
-			alt, err := d.directory.alternate(ctx, jid)
-			if err != nil {
-				return nil, unavailable
-			}
-			if directJID(alt) && alt.Server != jid.Server {
-				in.directoryAltID = d.archive.threadID(alt.ToNonAD().String())
-			}
+		alt, err := d.verifiedHistoryAlternate(ctx, jid)
+		if err != nil {
+			return nil, unavailable
+		}
+		if !alt.IsEmpty() {
+			in.directoryAltID = d.archive.threadID(alt.String())
 		}
 	}
 	if op == "get_message_receipt" {
@@ -228,7 +226,12 @@ func (d *whatsappDevice) removeIndexed(ctx context.Context, jid, id string) {
 
 func (d *whatsappDevice) chatJID(chat types.JID) types.JID {
 	jid := chat.ToNonAD()
-	if identity := d.self.Load(); identity != nil && jid == identity.lid && !identity.jid.IsEmpty() {
+	if jid.Server == types.LegacyUserServer {
+		if pn := snapshotPhoneAddress(chat.String(), types.DefaultUserServer); !pn.IsEmpty() {
+			jid = pn
+		}
+	}
+	if identity := d.self.Load(); identity != nil && !jid.IsEmpty() && jid == identity.lid && !identity.jid.IsEmpty() {
 		return identity.jid
 	}
 	return jid

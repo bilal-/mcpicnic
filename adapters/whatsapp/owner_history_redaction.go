@@ -215,12 +215,23 @@ func (d *whatsappDevice) forgetOwnerItem(j types.JID, native string, wholeChat b
 		return err
 	})
 }
+
+// Keep one expiring availability reason alongside the pairing import. This is
+// owner-local state, with no chat IDs, contents, event counts or activity log.
+func clearImportedDirectChats(ctx context.Context, tx *sql.Tx, now time.Time, reason string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM owner_history WHERE direct=1"); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO owner_history(id,kind,chat,peer,direct,token,ts,expires,data)
+        VALUES('direct-reset','direct-reset','','',0,'',0,?,?)`, now.Add(ownerChatAge).UnixMilli(), []byte(reason))
+	return err
+}
+
 func (d *whatsappDevice) forgetOwnerScope(directOnly bool) {
 	d.redactOwnerRows(func(ctx context.Context, tx *sql.Tx, b *ownerHistoryBlocks) error {
 		if directOnly {
 			b.direct = true
-			_, err := tx.ExecContext(ctx, "DELETE FROM owner_history WHERE direct=1")
-			return err
+			return clearImportedDirectChats(ctx, tx, d.archive.now(), "blocklist_refresh")
 		}
 		b.all = true
 		return nil
@@ -238,7 +249,7 @@ func (d *whatsappDevice) observeOwnerBlocks(e *events.Blocklist) {
 		if change.Action == events.BlocklistChangeActionUnblock {
 			continue
 		}
-		j := change.JID.ToNonAD()
+		j := d.chatJID(change.JID)
 		if change.Action != events.BlocklistChangeActionBlock || !directJID(j) || j.User == "" {
 			d.forgetOwnerScope(true)
 			return

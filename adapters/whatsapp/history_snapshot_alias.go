@@ -3,6 +3,7 @@ package main
 import (
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
+	"strings"
 )
 
 // Authenticated history may put PN/LID associations in the bundle's mapping
@@ -32,6 +33,23 @@ func snapshotPhoneAddress(raw, server string) types.JID {
 	return j
 }
 
+// WhatsApp uses both @c.us and @s.whatsapp.net for the same phone-number
+// address. Normalize only validated, non-device numeric legacy JIDs. A LID
+// still needs a provider-supplied mapping, even if the user parts match.
+func canonicalHistoryAddress(raw string) string {
+	if strings.HasSuffix(raw, "@"+types.LegacyUserServer) {
+		if j := snapshotPhoneAddress(raw, types.DefaultUserServer); !j.IsEmpty() {
+			return j.String()
+		}
+	}
+	return raw
+}
+
+func matchesSnapshotAddress(raw, primary string, alternate types.JID) bool {
+	address := canonicalHistoryAddress(raw)
+	return raw == "" || address == canonicalHistoryAddress(primary) || (!alternate.IsEmpty() && address == alternate.String())
+}
+
 func snapshotPairs(blob *waHistorySync.HistorySync) snapshotPhonePairs {
 	rows := blob.GetPhoneNumberToLidMappings()
 	// Never trust a truncated table: a later entry could contradict a pair.
@@ -57,7 +75,7 @@ func snapshotPairs(blob *waHistorySync.HistorySync) snapshotPhonePairs {
 	// A local conversation field can contradict a claimed table entry.
 	// Other conversation fields retain their existing per-chat semantics.
 	for _, conv := range blob.GetConversations() {
-		j, err := types.ParseJID(conv.GetID())
+		j, err := types.ParseJID(canonicalHistoryAddress(conv.GetID()))
 		if err != nil || !directJID(j) || j != j.ToNonAD() {
 			continue
 		}
@@ -81,7 +99,7 @@ func (d *whatsappDevice) snapshotAlternate(pairs snapshotPhonePairs, c *waHistor
 		if alt.IsEmpty() {
 			// A mismatched per-conversation address cannot be repaired by a
 			// mapping elsewhere in the bundle.
-			if c.GetPnJID() != "" && c.GetPnJID() != j.String() || c.GetLidJID() != "" && c.GetLidJID() != j.String() {
+			if c.GetPnJID() != "" && canonicalHistoryAddress(c.GetPnJID()) != j.String() || c.GetLidJID() != "" && c.GetLidJID() != j.String() {
 				return types.EmptyJID
 			}
 			alt = candidate

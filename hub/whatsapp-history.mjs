@@ -73,7 +73,16 @@ export async function readWithHistory(name, args, callRecent, callPhone, groupsA
   if (name === 'search_messages') guidance.push('A search matches message text. Contact names are looked up separately.');
   if (name === 'read_thread' && !rows.length && !page.messages.length)
     guidance.push('No messages were returned for this chat. This does not establish its history on the phone, whether the phone is offline, or that the conversation took place in a group.');
-  if (page.request_scope === 'chat') guidance.push('MCPicnic used a known WhatsApp message to request earlier messages in this specific chat.');
+  if (page.provider_history_status === 'more_on_phone') guidance.push('WhatsApp reports that this conversation has more history on the phone.');
+  if (page.provider_history_status === 'no_more_on_phone') guidance.push('WhatsApp reports that it reached the end of the available phone history for this conversation.');
+  if (page.provider_history_status === 'more_on_phone_access_denied') guidance.push('WhatsApp reports that more messages exist on the phone but this linked device cannot access them.');
+  if (page.pairing_chat_status === 'no_saved_chat') guidance.push('No entry matched this contact in the saved pairing catalogue.');
+  if (page.pairing_chat_status === 'no_saved_chat_after_direct_reset') guidance.push('No entry matched this contact in the saved pairing catalogue. MCPicnic previously cleared direct-chat entries as a privacy precaution. The original transfer contents are unknown.');
+  if (page.request_scope === 'chat') {
+    guidance.push(page.anchor_status === 'not_required'
+      ? 'MCPicnic requested history for this specific WhatsApp contact without a prior message.'
+      : 'MCPicnic requested earlier messages in this specific chat.');
+  }
   if (page.request_scope === 'account') guidance.push(name === 'read_thread'
     ? 'This lookup used the account-wide snapshot. No chat-specific request is shown for this conversation.'
     : 'This lookup used the account-wide snapshot.');

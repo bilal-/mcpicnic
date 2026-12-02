@@ -195,7 +195,7 @@ func (d *whatsappDevice) consumeHistoryActionItems(grant string, j types.JID, s 
 		return
 	}
 	for _, c := range blob.GetConversations() {
-		native, err := types.ParseJID(c.GetID())
+		native, err := types.ParseJID(canonicalHistoryAddress(c.GetID()))
 		if err != nil || (!matchesHistoryChat(cid, verifiedAlternate, d.archive.threadID(native.String()), "") && historyConversationAlternate(c, native) != j) || s.blockedChats[d.archive.threadID(native.String())] || c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetAfterReadDuration() != 0 || c.GetIsParentGroup() {
 			continue
 		}
@@ -239,9 +239,9 @@ func (d *whatsappDevice) consumeHistoryActionItems(grant string, j types.JID, s 
 			if k.GetFromMe() {
 				sender = d.self.Load().jid
 			} else if j.Server == types.GroupServer {
-				sender, _ = types.ParseJID(k.GetParticipant())
+				sender, _ = types.ParseJID(canonicalHistoryAddress(k.GetParticipant()))
 				if !directJID(sender) {
-					sender, _ = types.ParseJID(w.GetParticipant())
+					sender, _ = types.ParseJID(canonicalHistoryAddress(w.GetParticipant()))
 				}
 				if !directJID(sender) {
 					continue

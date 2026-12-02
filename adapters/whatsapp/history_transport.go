@@ -65,6 +65,20 @@ func (d *whatsappDevice) historyPeer() historyPeer {
 	return d.client
 }
 
+// Mirror the regular WhatsApp Web on-demand request for a contact without
+// local messages. Omit all oldest-message fields, including direction.
+func contactHistoryRequest(j types.JID, limit int) *waE2E.Message {
+	return &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+		Type: waE2E.ProtocolMessage_PEER_DATA_OPERATION_REQUEST_MESSAGE.Enum(),
+		PeerDataOperationRequestMessage: &waE2E.PeerDataOperationRequestMessage{
+			PeerDataOperationRequestType: waE2E.PeerDataOperationRequestType_HISTORY_SYNC_ON_DEMAND.Enum(),
+			HistorySyncOnDemandRequest: &waE2E.PeerDataOperationRequestMessage_HistorySyncOnDemandRequest{
+				ChatJID: proto.String(j.String()), OnDemandMsgCount: proto.Int32(int32(min(limit, 50))), SupportInlineResponse: proto.Bool(true),
+			},
+		},
+	}}
+}
+
 func recentHistoryRequest() *waE2E.Message {
 	return &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
 		Type: waE2E.ProtocolMessage_PEER_DATA_OPERATION_REQUEST_MESSAGE.Enum(),
@@ -220,7 +234,7 @@ func (d *whatsappDevice) observeHistory(ctx context.Context, event any) {
 				return
 			}
 			if len(e.Index) == 2 && e.Index[0] == "lock" {
-				if j, err := types.ParseJID(e.Index[1]); err == nil && j.User != "" && j == j.ToNonAD() && (directJID(j) || j.Server == types.GroupServer) {
+				if j, err := types.ParseJID(canonicalHistoryAddress(e.Index[1])); err == nil && j.User != "" && j == j.ToNonAD() && (directJID(j) || j.Server == types.GroupServer) {
 					d.forgetOwnerItem(j, "", true)
 					return
 				}

@@ -87,8 +87,30 @@ func (d *whatsappDevice) readOwnerHistory(ctx context.Context, grant, op string,
 	}
 	if op == "whatsapp_read_history" {
 		for _, chat := range chats {
+			if conflictingTargetPair(in.Conversation, in.directoryAltID, chat.ID, chat.alternate) {
+				return nil, unavailable
+			}
 			if chat.alternate != "" && (chat.alternate == in.Conversation || chat.alternate == in.directoryAltID) {
 				matchChats[chat.ID] = true
+			}
+		}
+	}
+	if op == "whatsapp_read_history" && in.directoryCap == "whatsapp.contacts_read" && in.directoryJID != "" && in.historyStatus {
+		in.pairingChatStatus = "no_saved_chat"
+		for _, c := range chats {
+			if matchChats[c.ID] {
+				in.pairingChatStatus = "chat_saved"
+				break
+			}
+		}
+		if in.pairingChatStatus == "no_saved_chat" {
+			var reset bool
+			err := d.archive.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_history WHERE id='direct-reset' AND expires>?)", d.archive.now().UnixMilli()).Scan(&reset)
+			if err != nil {
+				return nil, unavailable
+			}
+			if reset {
+				in.pairingChatStatus = "no_saved_chat_after_direct_reset"
 			}
 		}
 	}
@@ -123,7 +145,7 @@ func (d *whatsappDevice) readOwnerHistory(ctx context.Context, grant, op string,
 		last := rows[len(rows)-1]
 		cursor = next(position{TS: last.info.Timestamp.UnixMilli(), ID: last.row.ID})
 	}
-	out := historicalTexts{Source: "pairing_import", historyState: state, historyDiagnostics: diagnostics, Messages: make([]message, 0, len(rows)), Cursor: cursor}
+	out := historicalTexts{PairingChatStatus: in.pairingChatStatus, Source: "pairing_import", historyState: state, historyDiagnostics: diagnostics, Messages: make([]message, 0, len(rows)), Cursor: cursor}
 	for _, row := range rows {
 		out.Messages = append(out.Messages, row.row)
 	}

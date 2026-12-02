@@ -347,7 +347,7 @@ func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, bl
 		names[p.GetID()] = bounded(p.GetPushname(), 192)
 	}
 	for _, c := range blob.GetConversations() {
-		j, err := types.ParseJID(c.GetID())
+		j, err := types.ParseJID(canonicalHistoryAddress(c.GetID()))
 		if err != nil {
 			continue
 		}
@@ -397,7 +397,7 @@ func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, bl
 				}
 				sec := store.GetMessageAddOnDurationInSecs()
 				keyChat := pin.GetKey().GetRemoteJID()
-				if ts > 0 && ts <= now.Add(time.Minute).UnixMilli() && sec > 0 && (keyChat == "" || keyChat == c.GetID()) && (store.MessageAddOnExpiryType == nil || store.GetMessageAddOnExpiryType() == waE2E.MessageContextInfo_STATIC) {
+				if ts > 0 && ts <= now.Add(time.Minute).UnixMilli() && sec > 0 && (keyChat == "" || canonicalHistoryAddress(keyChat) == canonicalHistoryAddress(c.GetID())) && (store.MessageAddOnExpiryType == nil || store.GetMessageAddOnExpiryType() == waE2E.MessageContextInfo_STATIC) {
 					until := time.UnixMilli(ts).Add(time.Duration(sec) * time.Second)
 					if until.After(now) {
 						detail.PinnedUntil = until.UTC().Format(time.RFC3339Nano)
@@ -413,7 +413,7 @@ func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, bl
 					if !ok {
 						continue
 					}
-					jid, _ := types.ParseJID(r.GetUserJID())
+					jid, _ := types.ParseJID(canonicalHistoryAddress(r.GetUserJID()))
 					self := d.self.Load()
 					if self != nil && (jid.ToNonAD() == self.jid || jid.ToNonAD() == self.lid) {
 						continue
@@ -438,7 +438,7 @@ func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, bl
 					break
 				}
 				key := reaction.GetKey()
-				if key == nil || (key.GetRemoteJID() != "" && key.GetRemoteJID() != c.GetID()) || strings.TrimSpace(reaction.GetText()) == "" {
+				if key == nil || (key.GetRemoteJID() != "" && canonicalHistoryAddress(key.GetRemoteJID()) != canonicalHistoryAddress(c.GetID())) || strings.TrimSpace(reaction.GetText()) == "" {
 					continue
 				}
 				source := key.GetParticipant()
@@ -459,7 +459,7 @@ func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, bl
 	}
 }
 func (d *whatsappDevice) historyPerson(grant, raw string, names map[string]string) (historyRecipient, bool) {
-	j, err := types.ParseJID(raw)
+	j, err := types.ParseJID(canonicalHistoryAddress(raw))
 	if err != nil || !directJID(j) || j.Device != 0 {
 		return historyRecipient{}, false
 	}

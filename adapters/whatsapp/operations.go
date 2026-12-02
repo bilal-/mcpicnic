@@ -33,14 +33,15 @@ var (
 var denied = &opError{Code: "access_denied", Message: "A valid grant for this operation is required.", status: 403}
 
 type opInput struct {
-	shareContactRef bool
-	shareHistoryRef bool
-	AnchorAfter     time.Time
-	ChatOnly        bool
-	shareRichRefs   bool
-	anchorStatus    string
-	historyProbe    string
-	historyWait     time.Duration
+	shareContactRef   bool
+	shareHistoryRef   bool
+	AnchorAfter       time.Time
+	ChatOnly          bool
+	shareRichRefs     bool
+	pairingChatStatus string
+	anchorStatus      string
+	historyProbe      string
+	historyWait       time.Duration
 	actionInput
 	accountActionInput
 	feedInput

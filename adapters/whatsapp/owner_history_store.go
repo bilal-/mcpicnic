@@ -191,7 +191,7 @@ func (d *whatsappDevice) ownerHistoryAnchor(ctx context.Context, in opInput) (*t
 	if policy == nil || !policy.Catalogue || in.Conversation == "" {
 		return nil, nil
 	}
-	var id string
+	var id, native, peer string
 	var data []byte
 	var ts int64
 	now := d.archive.now().UnixMilli()
@@ -203,13 +203,16 @@ func (d *whatsappDevice) ownerHistoryAnchor(ctx context.Context, in opInput) (*t
 		after = in.AnchorAfter.Truncate(time.Second).UnixMilli()
 		allowText = policy.TextDays > 0
 	}
-	err := d.archive.db.QueryRowContext(ctx, `SELECT a.id,a.ts,a.data FROM owner_history a JOIN owner_history c ON c.id=a.chat AND c.kind='chat' AND c.expires>?
-        WHERE (a.kind='anchor' OR (? AND a.kind='text')) AND a.ts>? AND a.expires>? AND (c.chat IN (?,?) OR (c.peer!='' AND c.peer IN (?,?))) ORDER BY a.ts,a.id LIMIT 1`, now, allowText, after, now, in.Conversation, in.directoryAltID, in.Conversation, in.directoryAltID).Scan(&id, &ts, &data)
+	err := d.archive.db.QueryRowContext(ctx, `SELECT a.id,a.ts,a.data,c.id,c.peer FROM owner_history a JOIN owner_history c ON c.id=a.chat AND c.kind='chat' AND c.expires>?
+        WHERE (a.kind='anchor' OR (? AND a.kind='text')) AND a.ts>? AND a.expires>? AND (c.chat IN (?,?) OR (c.peer!='' AND c.peer IN (?,?))) ORDER BY a.ts,a.id LIMIT 1`, now, allowText, after, now, in.Conversation, in.directoryAltID, in.Conversation, in.directoryAltID).Scan(&id, &ts, &data, &native, &peer)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if conflictingTargetPair(in.Conversation, in.directoryAltID, native, peer) {
+		return nil, unavailable
 	}
 	box, err := d.archive.ownerCipher(false)
 	if err != nil {

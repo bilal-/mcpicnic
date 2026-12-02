@@ -79,8 +79,8 @@ func (d *whatsappDevice) writeConversationTimer(ctx context.Context, tx *sql.Tx,
 	if c == nil || c.GetLocked() || c.GetIsParentGroup() || (c.EphemeralExpiration == nil && c.GetAfterReadDuration() == 0) {
 		return nil
 	}
-	j, err := types.ParseJID(c.GetID())
-	if err != nil || j.User == "" || j != j.ToNonAD() || j.String() != c.GetID() || (!directJID(j) && j.Server != types.GroupServer) {
+	j, err := types.ParseJID(canonicalHistoryAddress(c.GetID()))
+	if err != nil || j.User == "" || j != j.ToNonAD() || j.String() != canonicalHistoryAddress(c.GetID()) || (!directJID(j) && j.Server != types.GroupServer) {
 		return nil
 	}
 	at := time.Unix(c.GetEphemeralSettingTimestamp(), 0)

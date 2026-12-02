@@ -181,7 +181,7 @@
   },
   "whatsapp_read_history": {
     "title": "Read a chat from WhatsApp phone history",
-    "description": "Read eligible earlier texts saved for a known chat. Follow the returned cursor to continue into available phone history. A known message can anchor a request for up to 50 earlier messages. Live snapshots expire after ten minutes.",
+    "description": "Read eligible earlier texts saved for a known chat. Follow the returned cursor to continue into available phone history. A known message can anchor a request for up to 50 earlier messages. With chat_only and a current contact-directory handle, MCPicnic can also ask for that direct chat without a prior message. WhatsApp may return an empty page or let the request time out. Live snapshots expire after ten minutes.",
     "capabilities": {
       "whatsapp.history_read": "Retrieve WhatsApp history"
     },
@@ -236,12 +236,21 @@
         "next_cursor": {
           "$ref": "tools.schema.json#/$defs/Id"
         },
+        "provider_history_status": {
+          "enum": ["more_on_phone", "no_more_on_phone", "more_on_phone_access_denied"],
+          "description": "WhatsApp’s explicit history-availability signal for this conversation in a matched phone reply. Omitted when unknown."
+        },
+        "pairing_chat_status": {
+          "enum": ["chat_saved", "no_saved_chat", "no_saved_chat_after_direct_reset"],
+          "description": "For an authorized named contact, whether its chat header matched the opted-in saved pairing catalogue. A direct-catalogue reset does not establish whether this contact appeared in the original transfer."
+        },
         "anchor_status": {
           "enum": [
             "used",
+            "not_required",
             "unavailable"
           ],
-          "description": "On a targeted read, whether MCPicnic used an eligible native WhatsApp message from that chat to request earlier history, or looked for one and found none."
+          "description": "used means the request began at a known message. not_required identifies a direct-contact request made without a stored message. unavailable means no eligible starting message was found."
         },
         "request_scope": {
           "enum": [

@@ -935,16 +935,24 @@ test('contact-name lookup and chat-only history reach the adapter with the same 
 
 test('a cached thread read reports which request WhatsApp acknowledged, including account fallback', async t => {
   let scope = 'chat';
+  let anchor = 'used';
+  let phoneStatus;
   const s = await setup(t, name => name === 'whatsapp_read_history' ? Response.json({
     messages: [], history_coverage: 'partial', sync_state: 'pending',
-    request_scope: scope, send_status: 'acknowledged'
+    request_scope: scope, anchor_status: anchor, send_status: 'acknowledged', ...(phoneStatus && {provider_history_status:phoneStatus})
   }) : undefined);
   const grant = await s.grant(await s.register(), alice, [s.pick('a1', 'messaging.read', 'whatsapp.history_read')]);
   const read = async () => (await (await s.rpc(grant.access_token, 'tools/call', {
     name: 'read_thread', arguments: {connection_id: 'a1', conversation_id: 'one', cursor: 'phone:'}
   })).json()).result.structuredContent.history_note;
   assert.match(await read(), /specific chat.*acknowledged.*does not confirm a reply/);
+  anchor = 'not_required';
+  assert.match(await read(), /specific WhatsApp contact without a prior message/);
+  phoneStatus = 'more_on_phone_access_denied';
+  assert.match(await read(), /more messages exist on the phone but this linked device cannot access them/);
+  phoneStatus = undefined;
   scope = 'account';
+  anchor = 'unavailable';
   assert.match(await read(), /account-wide snapshot.*No chat-specific request/);
 });
 

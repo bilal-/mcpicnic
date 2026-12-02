@@ -93,26 +93,53 @@ func matchesHistoryChat(requested, verifiedAlternate, native, providerAlternate 
 	return requested == "" || requested == native || requested == providerAlternate || verifiedAlternate == native
 }
 
-// Use only a reciprocal address binding confirmed by the linked-device store.
-// Self-chat, group addresses and ambiguous or stale contacts have no fallback.
-func (d *whatsappDevice) historyRetryAddress(ctx context.Context, chat types.JID) types.JID {
+// If two sources both name a PN/LID pair, sharing just one endpoint is
+// a conflict. A targeted read cannot use either identity to expand its scope.
+func conflictingTargetPair(requested, verifiedAlternate, native, providerAlternate string) bool {
+	if requested == "" || verifiedAlternate == "" || providerAlternate == "" {
+		return false
+	}
+	nativeMatches := native == requested || native == verifiedAlternate
+	providerMatches := providerAlternate == requested || providerAlternate == verifiedAlternate
+	return nativeMatches != providerMatches
+}
+
+// The device's own PN/LID pair is authoritative. For another contact,
+// a missing or stale reverse entry must not redirect a read into a different DM.
+func (d *whatsappDevice) verifiedHistoryAlternate(ctx context.Context, chat types.JID) (types.JID, error) {
 	chat = chat.ToNonAD()
-	if d.directory == nil || !directJID(chat) || chat.User == "" {
-		return types.EmptyJID
+	self := d.self.Load()
+	if self == nil || !directJID(chat) {
+		return types.EmptyJID, nil
+	}
+	if chat == self.jid {
+		return self.lid, nil
+	}
+	if chat == self.lid {
+		return self.jid, nil
+	}
+	if d.directory == nil {
+		return types.EmptyJID, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	other, err := d.knownAlternate(ctx, chat)
-	if err != nil || other.User == "" {
-		return types.EmptyJID
-	}
-	self := d.self.Load()
-	if self == nil || d.chatJID(chat) == self.jid || d.chatJID(other) == self.jid {
-		return types.EmptyJID
+	if err != nil || other.IsEmpty() || other == self.jid || other == self.lid {
+		return types.EmptyJID, err
 	}
 	back, err := d.knownAlternate(ctx, other)
 	if err != nil || back != chat {
+		return types.EmptyJID, err
+	}
+	return other, nil
+}
+
+// A retry is useful only for another person's chat with a verified alternate.
+func (d *whatsappDevice) historyRetryAddress(ctx context.Context, chat types.JID) types.JID {
+	self := d.self.Load()
+	if self == nil || d.chatJID(chat) == self.jid {
 		return types.EmptyJID
 	}
+	other, _ := d.verifiedHistoryAlternate(ctx, chat)
 	return other
 }

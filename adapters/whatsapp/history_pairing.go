@@ -30,6 +30,7 @@ type pairingHistoryOffers struct {
 	grantsClosed     bool
 	ownerSeen        map[string]bool    // historical.mu
 	ownerBlocks      ownerHistoryBlocks // ownerHistoryMu
+	ownerPairs       snapshotPhonePairs // ownerHistoryMu, discarded with this pairing
 	until            time.Time
 	firstReconnect   bool
 	ctx              context.Context

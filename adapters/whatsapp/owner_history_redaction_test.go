@@ -172,3 +172,40 @@ func TestOwnerRedactionFailureFencedOnRestart(t *testing.T) {
 		t.Fatal("failed redaction resurrected after restore")
 	}
 }
+
+func TestDirectCatalogueResetReasonIsScopedAndErased(t *testing.T) {
+	ctx := t.Context()
+	d, directory := directoryFixture(t)
+	d.ownerHistoryPolicy.Store(&ownerHistoryPolicy{Catalogue: true, TextDays: 30})
+	ownerImportFixture(t, d, ownerPairWindow(time.Now()), importedChat(directory.pn.String()), importedChat("555@g.us"))
+	lookup := func() string {
+		in := opInput{Limit: 1, Conversation: d.archive.threadID(directory.pn.String()), directoryCap: "whatsapp.contacts_read", directoryJID: directory.pn.String(), historyStatus: true}
+		_, err := d.readOwnerHistory(ctx, "test", "whatsapp_read_history", &in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in.pairingChatStatus
+	}
+	if got := lookup(); got != "chat_saved" {
+		t.Fatal(got)
+	}
+	d.observeOwnerBlocks(&events.Blocklist{Action: events.BlocklistActionModify})
+	if got := lookup(); got != "no_saved_chat_after_direct_reset" {
+		t.Fatal(got)
+	}
+	chats, _ := ownerRows(t, d)
+	if len(chats) != 1 {
+		t.Fatal("reset marker appeared in user catalogue, or group was lost")
+	}
+	var reason string
+	if err := d.archive.db.QueryRow("SELECT data FROM owner_history WHERE id='direct-reset'").Scan(&reason); err != nil || reason != "blocklist_refresh" {
+		t.Fatal(reason, err)
+	}
+	if err := d.disableOwnerHistory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.archive.db.QueryRow("SELECT COUNT(*) FROM owner_history").Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+}

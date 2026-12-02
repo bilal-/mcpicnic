@@ -144,7 +144,7 @@ func (d *whatsappDevice) importOwnerChunk(ctx context.Context, p *pairingHistory
 		return nil
 	}
 	bearing, protective := pairingClockEvidence(blob)
-	if bearing {
+	if bearing || len(p.ownerPairs) != 0 {
 		return d.archive.withTimerBatch(&protective, func() error { return d.importOwnerRows(ctx, p, blob, &protective) })
 	}
 	return d.importOwnerRows(ctx, p, blob, &protective)
@@ -160,9 +160,10 @@ func (d *whatsappDevice) importOwnerRows(ctx context.Context, p *pairingHistoryO
 		return err
 	}
 	defer tx.Rollback()
-	pairs := snapshotPairs(blob)
+	current := snapshotPairs(blob)
+	pairs := p.mergeOwnerPairs(current)
 	now := d.archive.now()
-	writer := ownerHistoryWriter{protective: protective, ctx: ctx, tx: tx, box: box, d: d, blocks: &p.ownerBlocks, now: now, days: d.ownerHistoryPolicy.Load().TextDays}
+	writer := ownerHistoryWriter{pairs: pairs, protective: protective, ctx: ctx, tx: tx, box: box, d: d, blocks: &p.ownerBlocks, now: now, days: d.ownerHistoryPolicy.Load().TextDays}
 	defer func() {
 		// If a known privacy/deletion signal could not commit, do not leave the
 		// previous readable version behind after a disconnect or failed chunk.
@@ -177,17 +178,21 @@ func (d *whatsappDevice) importOwnerRows(ctx context.Context, p *pairingHistoryO
 			p.ownerBlocks.all = true
 		}
 	}()
+	if err = writer.applyPairUpdates(current); err != nil {
+		return err
+	}
+
 	for _, c := range blob.GetConversations() {
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		j, err := types.ParseJID(c.GetID())
+		j, err := types.ParseJID(canonicalHistoryAddress(c.GetID()))
 		if err != nil || j.Device != 0 || j.User == "" || len(j.User) > 128 || (!directJID(j) && j.Server != types.GroupServer) {
 			continue
 		}
 		alt := d.snapshotAlternate(pairs, c, j)
 		candidate, listed := pairs[j]
-		ambiguous := listed && (candidate.IsEmpty() || alt.IsEmpty())
+		ambiguous := listed && (candidate.IsEmpty() || alt.IsEmpty() || alt != candidate)
 		if err = writer.conversation(c, d.chatJID(j), alt, ambiguous); err != nil {
 			return err
 		}
@@ -210,6 +215,7 @@ func (d *whatsappDevice) importOwnerRows(ctx context.Context, p *pairingHistoryO
 }
 
 type ownerHistoryWriter struct {
+	pairs          snapshotPhonePairs
 	protective     *bool
 	privacyChanged bool
 	ctx            context.Context
@@ -255,8 +261,7 @@ func (w *ownerHistoryWriter) conversation(c *waHistorySync.Conversation, j, alte
 				return err
 			}
 			w.blocks.direct = true
-			_, err := w.tx.ExecContext(w.ctx, "DELETE FROM owner_history WHERE direct=1")
-			return err
+			return clearImportedDirectChats(w.ctx, w.tx, w.now, "conflicting_addresses")
 		}
 		return w.d.removeOwnerChat(w.ctx, w.tx, w.blocks, j, alt)
 	}
@@ -337,7 +342,7 @@ func (w *ownerHistoryWriter) conversation(c *waHistorySync.Conversation, j, alte
 			continue
 		}
 		matches := func(raw string) bool {
-			return raw == "" || raw == c.GetID() || (!alternate.IsEmpty() && raw == alternate.String())
+			return matchesSnapshotAddress(raw, c.GetID(), alternate)
 		}
 		if !matches(key.GetRemoteJID()) {
 			continue
@@ -392,7 +397,7 @@ func (w *ownerHistoryWriter) conversation(c *waHistorySync.Conversation, j, alte
 			if participant == "" {
 				participant = msg.GetParticipant()
 			}
-			if sender, err := types.ParseJID(participant); err == nil && directJID(sender) {
+			if sender, err := types.ParseJID(canonicalHistoryAddress(participant)); err == nil && directJID(sender) {
 				row.SenderAddress = sender.ToNonAD().String()
 			} else {
 				row.SenderAddress = ""
