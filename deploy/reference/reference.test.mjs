@@ -71,7 +71,8 @@ test('operator pairs accounts and authorizes a revocable Claude connector', asyn
   const migrations = [];
   for (const dir of ['migrations', '../../hub/migrations'])
     for (const name of await readdir(dir)) if (name.endsWith('.sql')) migrations.push(dir + '/' + name);
-  migrations.sort((a, b) => basename(a).localeCompare(basename(b)));
+  migrations.sort((a, b) => (basename(a) < basename(b) ? -1 : basename(a) > basename(b) ? 1 : 0));
+  assert.equal(new Set(migrations.map((m) => basename(m))).size, migrations.length, 'duplicate migration name');
   for (const name of migrations) {
     for (const sql of (await readFile(name, 'utf8')).split(';').filter((s) => s.trim()))
       await db.prepare(sql).run();

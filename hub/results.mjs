@@ -1,4 +1,5 @@
-// MCP tool results shared by every app. Error codes map to fixed messages so provider text never reaches the client.
+// MCP tool results for the hub. Error codes map to fixed messages so provider text never reaches the client.
+// Provider refusal and delivery wording names WhatsApp, the only registered app; generalize it with the second app.
 const errorMessages = {
   invalid_input: 'Check the account and tool arguments.',
   access_denied: 'Access to this action is unavailable.',

@@ -88,8 +88,8 @@ func TestOwnerImportRevokeStubsRemoveAndBlockText(t *testing.T) {
 	}
 	ownerImportFixture(t, d, p, importedChat(group, snapshotRevokeStub(group, "stubbed", now), snapshotRevokeStamp(group, "stamped", now)))
 	ownerImportFixture(t, d, p, importedChat(group, stubbed, stamped))
-	if _, ts := ownerRows(t, d); len(ts) != 1 {
-		t.Fatalf("after revoke stubs: %d texts, want 1", len(ts))
+	if _, ts := ownerRows(t, d); len(ts) != 1 || ts[0].row.Text != "kept body" {
+		t.Fatalf("after revoke stubs: %+v, want only kept body", ts)
 	}
 }
 
