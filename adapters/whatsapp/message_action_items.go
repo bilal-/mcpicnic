@@ -133,7 +133,9 @@ func (d *whatsappDevice) openActionWindow(grant string, jid types.JID, observe b
 		s.windows = map[actionScope]*actionWindow{}
 	}
 	w := s.windows[scope]
-	if w != nil && !w.alternate.IsEmpty() && (conflictingSelf || (!alternate.IsEmpty() && w.alternate != alternate)) {
+	// The alias must still verify now. A pair that no longer verifies, or a
+	// lookup that failed, ends the watch rather than keep mixing addresses.
+	if w != nil && !w.alternate.IsEmpty() && (conflictingSelf || w.alternate != alternate) {
 		delete(s.windows, scope)
 		w = nil
 	}
@@ -467,6 +469,10 @@ func (d *whatsappDevice) actionAlternate(ctx context.Context, jid types.JID) (al
 	if err != nil {
 		return types.EmptyJID, false
 	}
+	// A watch under another address must never bind to the self chat.
+	if self := d.self.Load(); self != nil && !r.jid.IsEmpty() && d.chatJID(r.jid) == self.jid {
+		return types.EmptyJID, true
+	}
 	return r.jid, r.ambiguous
 }
 
@@ -493,22 +499,22 @@ func (d *whatsappDevice) refreshActionAliases(ctx context.Context, jid types.JID
 
 	// Resolve from the device's local identity store. Message content and
 	// names cannot bind a watch to an additional address.
+	// With no verified alternate, any window that still joins jid to another
+	// address is stale and is dropped below.
 	other, conflictingSelf := d.actionAlternate(ctx, jid)
-	if other.IsEmpty() && !conflictingSelf {
-		return
-	}
+	bound := !other.IsEmpty()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for scope, w := range s.windows {
-		if w.savedHeader && w.savedPeer != "" && w.jid == other && d.archive.threadID(jid.String()) != w.savedPeer {
+		if bound && w.savedHeader && w.savedPeer != "" && w.jid == other && d.archive.threadID(jid.String()) != w.savedPeer {
 			delete(s.windows, scope)
 			continue
 		}
 		if w.jid == jid && !w.alternate.IsEmpty() && (conflictingSelf || w.alternate != other) {
 			delete(s.windows, scope)
-		} else if w.jid == other && w.alternate.IsEmpty() {
+		} else if bound && w.jid == other && w.alternate.IsEmpty() {
 			w.alternate = jid
-		} else if (w.alternate == jid && w.jid != other) || (w.jid == other && w.alternate != jid) {
+		} else if (w.alternate == jid && w.jid != other) || (bound && w.jid == other && w.alternate != jid) {
 			// Data from two conflicting verified bindings must never be mixed.
 			delete(s.windows, scope)
 		}

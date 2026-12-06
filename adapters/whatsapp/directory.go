@@ -73,7 +73,12 @@ func (w whatsAppDirectory) contacts(ctx context.Context) (map[types.JID]types.Co
 		if err != nil {
 			return nil, err
 		}
-		if err = mergeContactAliases(ctx, contacts, mapping, w.client.Store.LIDs.GetPNForLID); err != nil {
+		var own []types.JID
+		if id := w.client.Store.ID; id != nil {
+			own = append(own, id.ToNonAD())
+		}
+		own = append(own, w.client.Store.LID.ToNonAD())
+		if err = mergeContactAliases(ctx, contacts, mapping, w.client.Store.LIDs.GetPNForLID, own...); err != nil {
 			return nil, err
 		}
 	}
@@ -82,12 +87,12 @@ func (w whatsAppDirectory) contacts(ctx context.Context) (map[types.JID]types.Co
 
 // mergeContactAliases keeps one entry when the device knows both addresses
 // for the same person. Like verifiedAlternate, a PN-to-LID pair counts only
-// when the LID maps back to the same PN. A push name on its own is not
-// evidence of a prior chat.
-func mergeContactAliases(ctx context.Context, contacts map[types.JID]types.ContactInfo, lidsForPNs map[types.JID]types.JID, pnForLID func(context.Context, types.JID) (types.JID, error)) error {
+// when the LID maps back to the same PN, and never for the account's own
+// addresses. A push name on its own is not evidence of a prior chat.
+func mergeContactAliases(ctx context.Context, contacts map[types.JID]types.ContactInfo, lidsForPNs map[types.JID]types.JID, pnForLID func(context.Context, types.JID) (types.JID, error), own ...types.JID) error {
 	for pn, lid := range lidsForPNs {
 		c, exists := contacts[lid]
-		if !exists {
+		if !exists || slices.Contains(own, pn) || slices.Contains(own, lid) {
 			continue
 		}
 		back, err := pnForLID(ctx, lid)
