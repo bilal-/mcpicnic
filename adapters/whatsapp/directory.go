@@ -35,6 +35,25 @@ func operationDirectory(op string) (dirKind, bool) {
 	}
 	return dirKind{}, false
 }
+
+// parseTargetCapabilities reads the hub's single, space-separated list of
+// directory permissions that unlock handles in account action arguments.
+func parseTargetCapabilities(values []string) ([]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	caps := strings.Fields(values[0])
+	if len(values) != 1 || len(caps) == 0 {
+		return nil, denied
+	}
+	for _, c := range caps {
+		if !slices.ContainsFunc(directoryKinds, func(k dirKind) bool { return k.cap == c }) {
+			return nil, denied
+		}
+	}
+	return caps, nil
+}
+
 func handleDirectory(id string) (dirKind, bool) {
 	for _, k := range directoryKinds {
 		if strings.HasPrefix(id, k.prefix) {

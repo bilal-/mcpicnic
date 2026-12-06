@@ -53,6 +53,10 @@ type opInput struct {
 	directoryExpired                       bool
 	Query, Conversation, Text, Key, Cursor string
 	Limit                                  int
+
+	// targetCaps lists the directory permissions the hub confirmed for
+	// handles passed as an account action's target or member.
+	targetCaps []string
 }
 type message struct {
 	ID           string `json:"message_id"`
@@ -252,6 +256,11 @@ func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
 		err = denied
 	} else if len(caps) == 1 {
 		in.directoryCap = caps[0]
+	}
+	if caps, capErr := parseTargetCapabilities(r.Header.Values("X-MCPicnic-Target-Capabilities")); capErr != nil {
+		err = capErr
+	} else {
+		in.targetCaps = caps
 	}
 	if values := r.Header.Values("X-MCPicnic-Message-Read"); len(values) > 0 {
 		if (op != observedPins && op != "whatsapp_read_history" && op != "whatsapp_request_older_history" && op != "whatsapp_history_details") || len(values) != 1 || values[0] != "1" {

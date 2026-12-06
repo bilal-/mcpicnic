@@ -363,6 +363,13 @@ func (d *whatsappDevice) executeAccountAction(ctx context.Context, grant, op str
 	if err != nil {
 		return nil, err
 	}
+	// Directory handles also need their directory permission, so revoking it
+	// takes effect here even if a caller skips the hub's own check.
+	for _, ref := range []accountRef{target, member} {
+		if k, ok := handleDirectory(ref.kind); ok && !slices.Contains(in.targetCaps, k.cap) {
+			return nil, denied
+		}
+	}
 	if spec.read {
 		if target.expired {
 			return nil, missing

@@ -23,6 +23,7 @@ async function whatsappRequest(env, subject, path, fetcher, grant, body, access 
   };
   if (grant) headers['X-MCPicnic-Grant'] = grant;
   if (access.directoryCapability) headers['X-MCPicnic-Directory-Capability'] = access.directoryCapability;
+  if (access.targetCapabilities?.length) headers['X-MCPicnic-Target-Capabilities'] = access.targetCapabilities.join(' ');
   const operation = path.split('/').at(-1);
   if (!body?.cursor && (operation === 'whatsapp_read_history' || operation === 'whatsapp_request_history_items' ||
     (operation === 'whatsapp_history_details' && body?.conversation_id))) headers['X-MCPicnic-History-Wait'] = '1';

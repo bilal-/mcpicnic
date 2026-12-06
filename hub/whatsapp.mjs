@@ -22,6 +22,10 @@ const handleCapabilities = { wdg: 'whatsapp.groups_read', wdc: 'whatsapp.contact
 // Community parents cannot be message or thread destinations.
 const destinations = new Set(['wdg', 'wdc']);
 export const handleCapability = (id) => handleCapabilities[id.split('.')[0]];
+// The directory permissions this grant still holds. The adapter checks them
+// again for handles passed as an account action's target or member.
+export const targetCapabilities = (permissions) =>
+  [...new Set(Object.values(handleCapabilities))].filter((id) => permissions.includes(id));
 export function directoryAccess(appId, conversationId, permissions) {
   if (appId !== 'whatsapp' || typeof conversationId !== 'string' || !conversationId.includes('.')) return {};
   const namespace = conversationId.split('.', 1)[0];

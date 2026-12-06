@@ -61,6 +61,7 @@ async function setup(t, respond) {
       connection,
       args,
       directoryCapability: headers.get('X-MCPicnic-Directory-Capability'),
+      targetCapabilities: headers.get('X-MCPicnic-Target-Capabilities'),
       historyWait: headers.get('X-MCPicnic-History-Wait'),
       messageRead: headers.get('X-MCPicnic-Message-Read'), richRead: headers.get('X-MCPicnic-Rich-Read'), contactRef: headers.get('X-MCPicnic-Contact-Reference'), historyRef: headers.get('X-MCPicnic-History-Read')
     });
@@ -1344,6 +1345,23 @@ test('a bounded group refusal suggests the member role check only when that acco
   assert.match(withMembers.message, /^WhatsApp returned 403 for this group query\. .* linked_account_role with whatsapp_list_group_members on this same target\.$/);
   const without = await refusal(await s.grant(client, alice, [s.pick('a1', 'whatsapp.community_members_read')]));
   assert.equal(without.message, 'WhatsApp returned 403 for this group query. The response does not identify your role.');
+});
+
+test('WhatsApp calls tell the adapter which directory permissions the grant still holds', async t => {
+  const s = await setup(t);
+  const client = await s.register();
+  const call = async (grant, target) => (await (await s.rpc(grant.access_token, 'tools/call', {
+    name: 'whatsapp_list_community_members', arguments: {connection_id: 'a1', target_id: target}
+  })).json()).result;
+  const plain = await s.grant(client, alice, [s.pick('a1', 'whatsapp.community_members_read')]);
+  await call(plain, 'fixture');
+  assert.equal(s.calls.at(-1).targetCapabilities, null);
+  const directories = await s.grant(client, alice, [s.pick('a1', 'whatsapp.community_members_read', 'whatsapp.communities_read', 'whatsapp.contacts_read')]);
+  await call(directories, 'wdm.handle');
+  assert.equal(s.calls.at(-1).targetCapabilities, 'whatsapp.contacts_read whatsapp.communities_read');
+  const before = s.calls.length;
+  assert.equal((await call(plain, 'wdm.handle')).isError, true);
+  assert.equal(s.calls.length, before);
 });
 
 test('a bound rate limiter guards only anonymous OAuth endpoints, keyed by path and client IP', async t => {
