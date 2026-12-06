@@ -1,4 +1,6 @@
 import { cp, mkdir, copyFile, readdir, rm, constants } from 'node:fs/promises';
+// Rebuild from scratch so a UI or asset file removed from source is not deployed.
+await rm('dist', { recursive: true, force: true });
 await mkdir('dist', { recursive: true });
 await cp('../../ui', 'dist', { recursive: true });
 await cp('assets', 'dist', { recursive: true });
