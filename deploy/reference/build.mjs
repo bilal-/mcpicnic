@@ -1,9 +1,11 @@
-import { cp, mkdir, copyFile, readdir, constants } from 'node:fs/promises';
+import { cp, mkdir, copyFile, readdir, rm, constants } from 'node:fs/promises';
 await mkdir('dist', { recursive: true });
 await cp('../../ui', 'dist', { recursive: true });
 await cp('assets', 'dist', { recursive: true });
 await copyFile('node_modules/qrcode-generator/dist/qrcode.mjs', 'dist/qrcode.mjs');
 
+// Restage from scratch so rebuilds work and a removed migration cannot linger.
+await rm('dist-migrations', { recursive: true, force: true });
 await cp('migrations', 'dist-migrations', { recursive: true });
 // Stage every hub migration beside the owner migrations so `wrangler d1 migrations apply` sees new ones.
 for (const name of await readdir('../../hub/migrations'))
