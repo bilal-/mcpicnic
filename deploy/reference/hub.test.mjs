@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import test from 'node:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { handleHub, forgetConnection } from '../../hub/index.mjs';
@@ -21,8 +21,11 @@ async function setup(t, respond) {
   t.after(() => mf.dispose());
   const db = await mf.getD1Database('AUTH');
   await db.prepare('CREATE TABLE invites (google_subject TEXT UNIQUE)').run();
-  const migration = await readFile(new URL('../../hub/migrations/0003_hub.sql', import.meta.url), 'utf8');
-  for (const statement of migration.split(';').filter((s) => s.trim())) await db.prepare(statement).run();
+  const migrations = new URL('../../hub/migrations/', import.meta.url);
+  for (const name of (await readdir(migrations)).filter((n) => n.endsWith('.sql')).sort()) {
+    const migration = await readFile(new URL(name, migrations), 'utf8');
+    for (const statement of migration.split(';').filter((s) => s.trim())) await db.prepare(statement).run();
+  }
   for (const member of [alice, bob])
     await db.prepare('INSERT INTO invites VALUES (?)').bind(member.google_subject).run();
   const env = {

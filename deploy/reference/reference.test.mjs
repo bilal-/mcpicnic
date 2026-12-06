@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 
@@ -66,7 +67,12 @@ test('operator pairs accounts and authorizes a revocable Claude connector', asyn
   );
   t.after(() => mf.dispose());
   const db = await mf.getD1Database('AUTH');
-  for (const name of ['migrations/0001_owner.sql', '../../hub/migrations/0003_hub.sql']) {
+  // Apply owner and hub migrations in the filename order D1 uses for dist-migrations/.
+  const migrations = [];
+  for (const dir of ['migrations', '../../hub/migrations'])
+    for (const name of await readdir(dir)) if (name.endsWith('.sql')) migrations.push(dir + '/' + name);
+  migrations.sort((a, b) => basename(a).localeCompare(basename(b)));
+  for (const name of migrations) {
     for (const sql of (await readFile(name, 'utf8')).split(';').filter((s) => s.trim()))
       await db.prepare(sql).run();
   }
