@@ -1345,3 +1345,22 @@ test('a bounded group refusal suggests the member role check only when that acco
   const without = await refusal(await s.grant(client, alice, [s.pick('a1', 'whatsapp.community_members_read')]));
   assert.equal(without.message, 'WhatsApp returned 403 for this group query. The response does not identify your role.');
 });
+
+test('a bound rate limiter guards only anonymous OAuth endpoints, keyed by path and client IP', async t => {
+  const s = await setup(t);
+  const keys = [];
+  let allow = true;
+  s.env.HUB_RATE_LIMIT = { limit: async ({key}) => { keys.push(key); return {success: allow}; } };
+  const client = await s.register();
+  const grant = await s.grant(client, alice, [s.pick('a1', 'messaging.read')]);
+  assert.deepEqual([...new Set(keys)].sort(), ['/oauth/authorize/unknown', '/oauth/register/unknown', '/oauth/token/unknown']);
+  allow = false;
+  const blocked = await s.post('/oauth/register', {redirect_uris: [client.redirect_uris[0]]}, {'CF-Connecting-IP': '198.51.100.7'});
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get('retry-after'), '60');
+  assert.equal(keys.at(-1), '/oauth/register/198.51.100.7');
+  const before = keys.length;
+  const listed = await s.rpc(grant.access_token, 'tools/list');
+  assert.equal(listed.status, 200);
+  assert.equal(keys.length, before);
+});

@@ -196,3 +196,43 @@ test('operator pairs accounts and authorizes a revocable Claude connector', asyn
   assert.equal((await call('/owner/sign-out', post({}, session))).status, 200);
   assert.equal((await call('/owner/session', { headers: { cookie: session } })).status, 401);
 });
+
+test('operator sign-in and OAuth registration are limited per client IP when HUB_RATE_LIMIT is bound', async (t) => {
+  const script = await build({
+    stdin: { contents: "export { default } from './worker.mjs';", resolveDir: process.cwd() },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+  });
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: true,
+      script: script.outputFiles[0].text,
+      compatibilityDate: '2026-10-08',
+      d1Databases: ['AUTH'],
+      ratelimits: { HUB_RATE_LIMIT: { namespace_id: '1001', simple: { limit: 2, period: 60 } } },
+      bindings: { HUB_ORIGIN: origin, OWNER_KEY: ownerKey },
+    }),
+  );
+  t.after(() => mf.dispose());
+  const signIn = (ip) =>
+    mf.dispatchFetch(origin + '/owner/sign-in', {
+      method: 'POST',
+      headers: { origin, 'CF-Connecting-IP': ip, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'invalid' }),
+    });
+  assert.deepEqual(
+    [(await signIn('192.0.2.1')).status, (await signIn('192.0.2.1')).status, (await signIn('192.0.2.1')).status],
+    [403, 403, 429],
+  );
+  assert.equal((await signIn('192.0.2.2')).status, 403);
+  const register = () =>
+    mf.dispatchFetch(origin + '/oauth/register', {
+      method: 'POST',
+      headers: { 'CF-Connecting-IP': '192.0.2.1', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+  assert.deepEqual([(await register()).status, (await register()).status, (await register()).status], [400, 400, 429]);
+});

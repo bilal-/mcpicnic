@@ -10,6 +10,12 @@
     "HUB_ORIGIN": "https://my-mcp-hub.example.workers.dev",
     "WHATSAPP_ADAPTER_ORIGIN": "https://private-adapter.example.org"
   },
+  // Limits anonymous OAuth registration, authorization, token and operator sign-in requests
+  // per client IP and path. namespace_id is any integer unique within your Cloudflare account.
+  "ratelimits": [{
+    "name": "HUB_RATE_LIMIT", "namespace_id": "1001",
+    "simple": { "limit": 30, "period": 60 }
+  }],
   "d1_databases": [{
     "binding": "AUTH", "database_name": "my-mcp-hub", "database_id": "replace-with-d1-id",
     "migrations_dir": "./dist-migrations"
