@@ -778,7 +778,7 @@ func (d *whatsappDevice) mergeHistoryResponse(s *historySession, blob *waHistory
 			return
 		}
 		prior := s.chats[id]
-		protected := c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetAfterReadDuration() != 0 || c.GetIsParentGroup()
+		protected := protectedConversation(c)
 		if !matchesHistoryChat(onlyChat, verifiedAlternate, id, altID) &&
 			!(protected && s.resolveChat(id, "") == s.resolveChat(onlyChat, verifiedAlternate)) {
 			continue
@@ -857,15 +857,15 @@ func (d *whatsappDevice) mergeHistoryResponse(s *historySession, blob *waHistory
 			if !matchesMessage(key.GetRemoteJID()) {
 				continue
 			}
-			pm := w.GetMessage().GetProtocolMessage()
-			if pm != nil && (pm.GetType() == waE2E.ProtocolMessage_REVOKE || pm.GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT) {
-				if matchesMessage(pm.GetKey().GetRemoteJID()) {
-					d.removeHistoricalText(s, d.archive.messageID(jid.String(), pm.GetKey().GetID()))
+			removed, removes, protocol := snapshotRemoval(w, matchesMessage)
+			if protocol {
+				if removes {
+					d.removeHistoricalText(s, d.archive.messageID(jid.String(), removed))
 				}
 				continue
 			}
 			mid := d.archive.messageID(jid.String(), key.GetID())
-			if w.GetRevokeMessageTimestamp() != 0 || w.GetMessageStubType() == waWeb.WebMessageInfo_REVOKE {
+			if removes {
 				d.removeHistoricalText(s, mid)
 				continue
 			}

@@ -9,7 +9,6 @@ import (
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
-	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -251,7 +250,7 @@ func (w *ownerHistoryWriter) conversation(c *waHistorySync.Conversation, j, alte
 			return err
 		}
 	}
-	if c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetAfterReadDuration() != 0 || c.GetIsParentGroup() || ambiguous || w.blocks.chats[id] || alt != "" && w.blocks.chats[alt] {
+	if protectedConversation(c) || ambiguous || w.blocks.chats[id] || alt != "" && w.blocks.chats[alt] {
 		if err := w.markPrivacyChange(); err != nil {
 			return err
 		}
@@ -347,15 +346,7 @@ func (w *ownerHistoryWriter) conversation(c *waHistorySync.Conversation, j, alte
 		if !matches(key.GetRemoteJID()) {
 			continue
 		}
-		pm := msg.GetMessage().GetProtocolMessage()
-		deleted := ""
-		if pm != nil && (pm.GetType() == waE2E.ProtocolMessage_REVOKE || pm.GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT) {
-			if matches(pm.GetKey().GetRemoteJID()) {
-				deleted = pm.GetKey().GetID()
-			}
-		} else if msg.GetRevokeMessageTimestamp() != 0 || msg.GetMessageStubType() == waWeb.WebMessageInfo_REVOKE {
-			deleted = key.GetID()
-		}
+		deleted, _, _ := snapshotRemoval(msg, matches)
 		if deleted != "" && len(deleted) <= 256 {
 			if err := w.markPrivacyChange(); err != nil {
 				return err
