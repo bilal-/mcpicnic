@@ -551,7 +551,7 @@ func (d *whatsappDevice) executeFeed(ctx context.Context, grant, op string, in o
 	}
 	identity := d.self.Load()
 	if d.client == nil || identity == nil || identity.jid.IsEmpty() || d.Status() != "ready" {
-		return nil, unavailable
+		return nil, accountOffline
 	}
 	return d.executeReadyFeed(ctx, grant, op, in, identity.jid, d.client)
 }
@@ -567,10 +567,15 @@ func (d *whatsappDevice) executeReadyFeed(ctx context.Context, grant, op string,
 	case feedMedia:
 		k := feedScope{grant, feedStatuses}
 		item, ok := d.lookupFeed(k, in.Item)
+		if ok && item.Kind == "text" {
+			return nil, wrongKind
+		}
 		if !ok || item.media == nil {
 			return nil, missing
 		}
-		result, err := downloadActionMediaTo(ctx, peer, item.media)
+		timed, cancel := mediaContext(ctx, in)
+		result, err := downloadActionMediaTo(timed, peer, item.media)
+		cancel()
 		if err != nil {
 			return nil, err
 		}

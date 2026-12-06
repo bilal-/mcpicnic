@@ -141,7 +141,7 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 	if first {
 		if key != account && len(meta.requests) >= 16 {
 			h.mu.Unlock()
-			return nil, unavailable
+			return nil, historyBusy
 		}
 		req = &historyDetailRequest{state: "pending", until: now.Add(historyResponseWindow)}
 		meta.requests[key] = req
@@ -190,7 +190,7 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	deadline := time.Now().Add(in.historyWait)
+	deadline := in.historyDeadline()
 	for in.historyWait > 0 && key != account && in.Cursor == "" && req.state == "pending" && h.sessions[grant] == s && !s.expired && !s.blockedChats[key.chat] && !s.detailMessageBlocked(in.MessageID, messageID, nativeTarget) && ctx.Err() == nil {
 		remaining := min(time.Until(deadline), req.until.Sub(d.archive.now()), s.expires.Sub(d.archive.now()))
 		if remaining <= 0 {
@@ -205,7 +205,7 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 		req.state = "timed_out"
 	}
 	if h.sessions[grant] != s || !d.archive.now().Before(s.expires) {
-		return nil, unavailable
+		return nil, historySessionEnded
 	}
 	in.Conversation = s.resolveChat(in.Conversation, in.directoryAltID)
 	messageID = d.detailMessageID(s, in.Conversation, in.MessageID, nativeTarget)

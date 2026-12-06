@@ -113,7 +113,7 @@ func (d *whatsappDevice) executeMessageAction(ctx context.Context, grant, op str
 			return nil, err
 		}
 		if rec.summary.Kind != "poll" {
-			return nil, invalid
+			return nil, wrongKind
 		}
 		d.watchActionPoll(grant, cid, in.MessageID)
 		return actionPollResults(rec), nil
@@ -123,9 +123,19 @@ func (d *whatsappDevice) executeMessageAction(ctx context.Context, grant, op str
 			return nil, err
 		}
 		if rec.media == nil {
+			return nil, wrongKind
+		}
+		timed, cancel := mediaContext(ctx, in)
+		defer cancel()
+		result, err := downloadActionMedia(timed, d.client, rec.media)
+		if err != nil {
+			return nil, err
+		}
+		// The message may have been deleted for everyone while downloading.
+		if after, err := d.findActionRecord(grant, cid, in.MessageID); err != nil || after.media == nil {
 			return nil, missing
 		}
-		return downloadActionMedia(ctx, d.client, rec.media)
+		return result, nil
 	}
 	return nil, missing
 }
@@ -173,7 +183,8 @@ func actionForward(r *actionRecord) (*waE2E.Message, error) {
 		contextForMessage(a.attachment, c)
 		return a.message, nil
 	}
-	return nil, invalid
+	// Polls, events, locations and contacts cannot be forwarded.
+	return nil, wrongKind
 }
 func (d *whatsappDevice) prepareAction(ctx context.Context, grant, op string, in opInput) (types.JID, *waE2E.Message, *actionRecord, error) {
 	j, err := d.actionTarget(ctx, grant, in.Conversation, in.directoryJID)
@@ -212,7 +223,10 @@ func (d *whatsappDevice) prepareAction(ctx context.Context, grant, op string, in
 	}
 	switch op {
 	case "whatsapp_respond_to_event":
-		if j.Server != types.GroupServer || r.summary.Kind != "event" {
+		if r.summary.Kind != "event" {
+			return j, nil, nil, wrongKind
+		}
+		if j.Server != types.GroupServer {
 			return j, nil, nil, invalid
 		}
 		m, err := d.buildRSVP(ctx, r, in.RSVP)
@@ -243,7 +257,10 @@ func (d *whatsappDevice) prepareAction(ctx context.Context, grant, op string, in
 		if !r.info.IsFromMe {
 			return j, nil, nil, denied
 		}
-		if r.summary.Kind != "text" || d.archive.now().Sub(r.info.Timestamp) > whatsmeow.EditWindow {
+		if r.summary.Kind != "text" {
+			return j, nil, nil, wrongKind
+		}
+		if d.archive.now().Sub(r.info.Timestamp) > whatsmeow.EditWindow {
 			return j, nil, nil, invalid
 		}
 		return j, d.client.BuildEdit(j, r.info.ID, &waE2E.Message{Conversation: proto.String(in.Text)}), r, nil
@@ -258,7 +275,10 @@ func (d *whatsappDevice) prepareAction(ctx context.Context, grant, op string, in
 		}
 		return j, d.client.BuildReaction(j, sender, r.info.ID, in.Emoji), r, nil
 	case "whatsapp_vote_poll":
-		if r.summary.Kind != "poll" || r.summary.Selectable > 0 && len(in.Options) > r.summary.Selectable {
+		if r.summary.Kind != "poll" {
+			return j, nil, nil, wrongKind
+		}
+		if r.summary.Selectable > 0 && len(in.Options) > r.summary.Selectable {
 			return j, nil, nil, invalid
 		}
 		for _, v := range in.Options {
@@ -328,7 +348,7 @@ func (d *whatsappDevice) sendActionWith(ctx context.Context, grant, op string, i
 		return nil, missing
 	}
 	if !ready {
-		return nil, unavailable
+		return nil, accountOffline
 	}
 	var count int
 	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM sends").Scan(&count); err != nil {

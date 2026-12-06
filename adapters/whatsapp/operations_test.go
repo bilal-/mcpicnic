@@ -51,7 +51,7 @@ func TestArchivePagingAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := r.(threadPage)
-	if len(first.Threads) != 1 || first.Threads[0] != (thread{a.threadID("self"), "Message yourself"}) || first.Cursor != "" || first.Coverage != "partial" {
+	if len(first.Threads) != 1 || first.Threads[0] != (thread{ID: a.threadID("self"), Label: "Message yourself"}) || first.Cursor != "" || first.Coverage != "partial" {
 		t.Fatalf("unexpected self page: %+v", first)
 	}
 	for _, id := range []string{"1", "2", "3"} {

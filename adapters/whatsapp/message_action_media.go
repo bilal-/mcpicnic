@@ -274,9 +274,29 @@ func (s actionFileStat) Sys() any                      { return nil }
 func (f *boundedMediaFile) Stat() (fs.FileInfo, error) { return actionFileStat(len(f.data)), nil }
 func downloadActionMedia(ctx context.Context, client *whatsmeow.Client, m *waE2E.Message) (map[string]any, error) {
 	if client == nil {
-		return nil, unavailable
+		return nil, accountOffline
 	}
 	return downloadActionMediaTo(ctx, client, m)
+}
+
+const (
+	// mediaBudget is how long a download may take from when the request
+	// arrived. The hub waits 25 seconds; the rest is left for encoding and
+	// returning the file.
+	mediaBudget = 20 * time.Second
+	// mediaRetryMin is the least time a second attempt needs to be worth
+	// starting.
+	mediaRetryMin = 6 * time.Second
+)
+
+// mediaContext bounds a download to mediaBudget measured from when the
+// request arrived.
+func mediaContext(ctx context.Context, in opInput) (context.Context, context.CancelFunc) {
+	start := in.received
+	if start.IsZero() {
+		start = time.Now()
+	}
+	return context.WithDeadline(ctx, start.Add(mediaBudget))
 }
 
 type actionMediaDownloader interface {
@@ -285,22 +305,52 @@ type actionMediaDownloader interface {
 
 func downloadActionMediaTo(ctx context.Context, client actionMediaDownloader, m *waE2E.Message) (map[string]any, error) {
 	a, ok := attachmentFrom(m)
-	if !ok || a.context.GetExpiration() != 0 || a.size > attachmentLimit || !validDirectPath(a.attachment.GetDirectPath()) || len(a.attachment.GetMediaKey()) != 32 || len(a.attachment.GetFileSHA256()) != sha256.Size || len(a.attachment.GetFileEncSHA256()) != sha256.Size {
+	if !ok || a.context.GetExpiration() != 0 || !validDirectPath(a.attachment.GetDirectPath()) || len(a.attachment.GetMediaKey()) != 32 || len(a.attachment.GetFileSHA256()) != sha256.Size || len(a.attachment.GetFileEncSHA256()) != sha256.Size {
 		return nil, missing
 	}
-	if client == nil {
-		return nil, unavailable
+	if a.size > attachmentLimit {
+		return nil, attachmentTooLarge
 	}
-	file := &boundedMediaFile{}
-	if err := client.DownloadToFile(ctx, a.attachment, file); err != nil {
-		if errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith404) || errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith410) {
-			return nil, missing
+	if client == nil {
+		return nil, accountOffline
+	}
+	var file *boundedMediaFile
+	var err error
+	// whatsmeow already tries each CDN host. Retry once more only when every
+	// host failed early for a reason that can change, such as a dropped
+	// connection, and enough of the caller's deadline is left for a second try.
+	for attempt := 0; attempt < 2; attempt++ {
+		file = &boundedMediaFile{}
+		err = client.DownloadToFile(ctx, a.attachment, file)
+		if err == nil || ctx.Err() != nil {
+			break
 		}
-		return nil, unavailable
+		switch {
+		case errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith404), errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith410):
+			return nil, mediaExpired
+		case errors.Is(err, invalid):
+			// The bounded buffer refuses writes past its capacity.
+			return nil, attachmentTooLarge
+		case errors.Is(err, whatsmeow.ErrFileLengthMismatch):
+			return nil, mediaSizeMismatch
+		case errors.Is(err, whatsmeow.ErrInvalidMediaHMAC), errors.Is(err, whatsmeow.ErrInvalidMediaEncSHA256),
+			errors.Is(err, whatsmeow.ErrInvalidMediaSHA256), errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith403):
+			return nil, mediaDownloadFailed
+		}
+		// A transient failure is retried only with enough time left.
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < mediaRetryMin {
+			break
+		}
+	}
+	if err != nil {
+		return nil, mediaDownloadFailed
 	}
 	n := len(file.data)
-	if n == 0 || n > attachmentLimit || uint64(n) != a.size && a.size != 0 {
-		return nil, unavailable
+	if n > attachmentLimit {
+		return nil, attachmentTooLarge
+	}
+	if n == 0 || uint64(n) != a.size && a.size != 0 {
+		return nil, mediaSizeMismatch
 	}
 	return map[string]any{"mime_type": a.mime, "filename": a.file, "size": n, "data_base64": base64.StdEncoding.EncodeToString(file.data)}, nil
 }

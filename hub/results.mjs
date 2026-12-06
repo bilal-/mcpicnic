@@ -6,16 +6,45 @@ const errorMessages = {
   provider_request_rejected: 'WhatsApp rejected the query for this target. The reply does not establish your role or whether the request format caused the rejection.',
   provider_forbidden: 'WhatsApp refused this operation for the linked account or target. MCPicnic allowed the tool call. The refusal alone does not identify the cause.',
   not_found: 'The requested item is unavailable.',
+  wrong_item_kind: 'This item is a different kind than this tool needs, for example not a poll, not an event, or without an attachment.',
   unsupported: 'This action is unavailable.',
   needs_pairing: 'Pair this account again in MCPicnic.',
   temporarily_unavailable: 'The account is temporarily unavailable.',
   conflict: 'This idempotency key was already used for a different action.',
   delivery_unknown: 'WhatsApp may already have carried out the requested action. Reuse the original idempotency key when checking an uncertain result.'
 };
+// Content-free causes the adapter or hub can attach to an error. Each one adds
+// a fixed sentence; reasons outside this list are dropped.
+const reasonMessages = {
+  temporarily_unavailable: {
+    account_offline: 'The linked device is not connected to WhatsApp right now. Check that the phone is online, then retry.',
+    history_session_ended: 'The ten-minute phone history session ended or was replaced during this call. Repeat the request to start a new session.',
+    history_busy: 'Too many phone history requests are open on this account. Wait a few minutes for them to finish, then retry.',
+    phone_request_failed: 'WhatsApp did not accept the request to the phone. Retry later.',
+    media_download_failed: 'Downloading the attachment from WhatsApp failed. Retry later; the file may still be available.',
+    media_size_mismatch: 'The downloaded attachment did not match its declared size, so it was discarded. Retry later.',
+    adapter_timeout: 'The WhatsApp service did not answer within 25 seconds. Retry the request.',
+    adapter_unreachable: 'MCPicnic could not reach the WhatsApp service. Retry later.',
+    invalid_adapter_response: 'The WhatsApp service returned a response MCPicnic could not check, so it was withheld. Retry the request.'
+  },
+  not_found: {
+    media_expired: 'WhatsApp no longer serves this attachment. The message may remain visible on the phone.'
+  },
+  unsupported: {
+    attachment_too_large: 'The attachment exceeds the 1 MiB inline limit. Open it on the phone.'
+  }
+};
+// Only the hub can observe its own connection to an adapter.
+const hubReasons = new Set(['adapter_timeout', 'adapter_unreachable', 'invalid_adapter_response']);
+export const adapterReason = (reason) => (hubReasons.has(reason) ? undefined : reason);
 export const knownError = (code) => Object.hasOwn(errorMessages, code);
-export const failure = (code) => ({
+export const knownReason = (code, reason) =>
+  typeof reason === 'string' && Object.hasOwn(reasonMessages, code) && Object.hasOwn(reasonMessages[code], reason);
+export const failure = (code, reason, hint = '') => ({
   isError: true,
-  content: [{ type: 'text', text: JSON.stringify({ code, message: errorMessages[code] }) }]
+  content: [{ type: 'text', text: JSON.stringify(knownReason(code, reason)
+    ? { code, reason, message: errorMessages[code] + ' ' + reasonMessages[code][reason] + hint }
+    : { code, message: errorMessages[code] + hint }) }]
 });
 export const success = (data) => ({
   structuredContent: data,

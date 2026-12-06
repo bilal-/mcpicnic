@@ -118,6 +118,7 @@ async function toolRequest(call, req, env, grant, fetcher) {
   try {
     rows = await grantRows(env, grant, fetcher);
   } catch {
+    // The grant lookup fails before any adapter call, so no reason is given.
     return call.method === 'tools/list'
       ? rpcError(call.id, -32603, 'Account service temporarily unavailable')
       : rpcResult(call.id, failure('temporarily_unavailable'));
@@ -186,13 +187,29 @@ async function toolRequest(call, req, env, grant, fetcher) {
     messageRead: effective.includes('messaging.read'),
     richRead: effective.includes('messaging.read') && effective.includes('whatsapp.message_items_read')
   };
+  // A slow read can outlast a permission change. Before releasing a read
+  // result, recheck the bearer and every permission the result relied on: the
+  // tool's own, any phone history merged into it, and the group permission
+  // under which the adapter adds group subjects to a chat list.
+  const readOnly = row.operations.get(params.name).tool.annotations?.readOnlyHint === true;
+  const groupNamesUsed = row.app_id === 'whatsapp' && access.targetCapabilities.includes('whatsapp.groups_read') &&
+    ['list_threads', 'whatsapp_list_history_chats'].includes(params.name);
+  async function release(result, extra = []) {
+    if (!readOnly || result.isError) return result;
+    if (!(await authorized(req, env))) return failure('access_denied');
+    const latest = await currentConnection();
+    const allowed = latest ? JSON.parse(latest.permissions) : [];
+    const needed = [...row.operations.get(params.name).required, ...extra];
+    if (groupNamesUsed) needed.push('whatsapp.groups_read');
+    return needed.every(id => allowed.includes(id)) ? result : failure('access_denied');
+  }
   const callRequested = () => execute(env, grant, row, params.name, args, fetcher, access);
   const groupList = row.app_id === 'whatsapp' && params.name === 'list_threads' && row.operations.get('whatsapp_list_groups');
   const groupsAllowed = groupList && groupList.required.every(id => effective.includes(id));
   if (row.app_id === 'whatsapp' && params.name === 'list_threads' && args.cursor?.startsWith('groups:')) {
     if (!groupsAllowed) return rpcResult(call.id, failure('access_denied'));
-    return rpcResult(call.id, await listJoinedGroupThreads(args, directoryArgs =>
-      execute(env, grant, row, 'whatsapp_list_groups', directoryArgs, fetcher, access)));
+    return rpcResult(call.id, await release(await listJoinedGroupThreads(args, directoryArgs =>
+      execute(env, grant, row, 'whatsapp_list_groups', directoryArgs, fetcher, access))));
   }
   const phoneName = row.app_id === 'whatsapp' && phoneReads.get(params.name);
   async function mayReturnHistory(operation, includeIndex = false) {
@@ -232,15 +249,16 @@ async function toolRequest(call, req, env, grant, fetcher) {
     } });
   }
   if (row.app_id === 'whatsapp' && params.name === historyList && !args.cursor)
-    return rpcResult(call.id, await includeIndexedChats(await callHistory(historyList, args)));
+    return rpcResult(call.id, await release(await includeIndexedChats(await callHistory(historyList, args))));
   if (row.app_id === 'whatsapp' && (access.historyRef || delayedHistoryReads.has(params.name) || (access.richRead && richReferenceReads.has(params.name))))
     return rpcResult(call.id, await callHistory(params.name, args));
   if (phoneName && row.operations.has(phoneName) && row.operations.get(phoneName).required.every(id => effective.includes(id))) {
     const result = await readWithHistory(params.name, args, callRequested, phoneArgs => callHistory(phoneName, phoneArgs), groupsAllowed);
-    return rpcResult(call.id, phoneName === historyList && args.cursor === 'phone:' ? await includeIndexedChats(result) : result);
+    return rpcResult(call.id, await release(phoneName === historyList && args.cursor === 'phone:' ? await includeIndexedChats(result) : result,
+      row.operations.get(phoneName).required));
   }
   if (phoneName && args.cursor?.startsWith('phone:')) return rpcResult(call.id, failure('access_denied'));
-  return rpcResult(call.id, await callRequested());
+  return rpcResult(call.id, await release(await callRequested()));
 }
 export async function mcp(req, env, fetcher) {
   if (req.headers.has('Origin') && req.headers.get('Origin') !== new URL(req.url).origin) return json({}, 403);

@@ -16,10 +16,27 @@ type opError struct {
 	Code           string `json:"code"`
 	Message        string `json:"message"`
 	ProviderReason string `json:"provider_reason,omitempty"`
-	status         int
+	// Reason is a fixed, content-free explanation of a failure, such as
+	// "history_session_ended". The hub forwards only reasons it knows.
+	Reason string `json:"reason,omitempty"`
+	status int
 }
 
 func (e *opError) Error() string { return e.Code }
+
+// Is lets a reasoned error match its unreasoned sentinel, so that existing
+// checks such as errors.Is(err, missing) keep working.
+func (e *opError) Is(target error) bool {
+	t, ok := target.(*opError)
+	return ok && t.Reason == "" && t.ProviderReason == "" && t.Code == e.Code && t.status == e.status
+}
+
+// because returns a copy of a sentinel error carrying a fixed reason.
+func because(base *opError, reason string) *opError {
+	e := *base
+	e.Reason = reason
+	return &e
+}
 
 var (
 	invalid      = &opError{Code: "invalid_input", Message: "Check the operation input.", status: 400}
@@ -28,9 +45,32 @@ var (
 	needsPairing = &opError{Code: "needs_pairing", Message: "Link this inbox again.", status: 409}
 	conflicting  = &opError{Code: "conflict", Message: "This send key was used with different input.", status: 409}
 	uncertain    = &opError{Code: "delivery_unknown", Message: "The send may have reached WhatsApp. Reuse the same key to check its status.", status: 409}
+	// wrongKind reports a known message that is not the item kind the tool
+	// needs, such as poll results requested for a text message.
+	wrongKind = &opError{Code: "wrong_item_kind", Message: "This message is a different kind of item.", status: 422}
+
+	// Reasoned failures seen by assistants. Each reason names a cause without
+	// describing content, accounts or chats.
+	accountOffline      = because(unavailable, "account_offline")
+	historySessionEnded = because(unavailable, "history_session_ended")
+	historyBusy         = because(unavailable, "history_busy")
+	phoneRequestFailed  = because(unavailable, "phone_request_failed")
+	mediaDownloadFailed = because(unavailable, "media_download_failed")
+	mediaSizeMismatch   = because(unavailable, "media_size_mismatch")
+	mediaExpired        = because(missing, "media_expired")
+	attachmentTooLarge  = &opError{Code: "unsupported", Message: "The attachment exceeds the inline size limit.", Reason: "attachment_too_large", status: 413}
 )
 
 var denied = &opError{Code: "access_denied", Message: "A valid grant for this operation is required.", status: 403}
+
+// historyDeadline ends the optional history wait measured from when the
+// request arrived, so time spent sending the phone request counts toward it.
+func (in opInput) historyDeadline() time.Time {
+	if in.received.IsZero() {
+		return time.Now().Add(in.historyWait)
+	}
+	return in.received.Add(in.historyWait)
+}
 
 type opInput struct {
 	shareContactRef   bool
@@ -42,6 +82,7 @@ type opInput struct {
 	anchorStatus      string
 	historyProbe      string
 	historyWait       time.Duration
+	received          time.Time // when the adapter received the request
 	actionInput
 	accountActionInput
 	feedInput
@@ -68,6 +109,7 @@ type message struct {
 type thread struct {
 	ID    string `json:"conversation_id"`
 	Label string `json:"label"`
+	jid   string // native address, used only to relabel groups in memory
 }
 type messagePage struct {
 	Messages []message `json:"messages"`
@@ -244,6 +286,8 @@ func (m *manager) execute(ctx context.Context, owner, id, grant, op string, in o
 	return nil, missing
 }
 func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
+	// Time limits count from arrival, including reading the request body.
+	received := time.Now()
 	grant := r.Header.Get("X-MCPicnic-Grant")
 	if strings.TrimSpace(grant) == "" || len(grant) > 256 || len(r.Header.Values("X-MCPicnic-Grant")) != 1 {
 		e := &opError{Code: "access_denied", Message: "A valid grant is required.", status: 403}
@@ -318,6 +362,7 @@ func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
 			in.historyProbe = values[0]
 		}
 	}
+	in.received = received
 	var result any
 	if err == nil {
 		result, err = m.execute(r.Context(), r.Header.Get("X-MCPicnic-Owner"), r.PathValue("id"), grant, op, in)

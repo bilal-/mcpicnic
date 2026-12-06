@@ -71,6 +71,13 @@ const feedLists = new Map([
   ['whatsapp_fetch_call_snapshot', 'whatsapp_list_calls']
 ]);
 
+// A wrong_item_kind error points to the list that shows item kinds, when this account can use it.
+export function whatsappHint(name, code, row) {
+  if (code !== 'wrong_item_kind') return '';
+  const list = name === 'whatsapp_download_status_media' ? 'whatsapp_list_statuses' : 'whatsapp_list_message_items';
+  return row.operations.has(list) ? ' Use ' + list + ' on this account to find an item of the right kind.' : '';
+}
+
 // A bounded provider reason on a group read becomes a fixed explanation. Other refusals use the generic code.
 export function whatsappRefusal(name, code, value, row) {
   if (['whatsapp_list_community_members', 'whatsapp_list_join_requests', 'whatsapp_get_group_invite'].includes(name)

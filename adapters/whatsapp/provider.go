@@ -45,6 +45,7 @@ type whatsappDevice struct {
 	feed               deviceFeed
 	observed           observedFeatures
 	directory          directorySource
+	groupNames         groupNames
 	store              *sqlstore.Container
 	client             *whatsmeow.Client
 	paired             atomic.Bool
@@ -93,9 +94,12 @@ func openDevice(ctx context.Context, dir string) (device, error) {
 		switch e := event.(type) {
 		case *events.LoggedOut:
 			d.paired.Store(false)
+			d.groupNames.clear()
 		case *events.PairSuccess:
 			d.setIdentity(e.ID, e.LID)
 			d.paired.Store(true)
+		case *events.GroupInfo:
+			d.groupNames.observe(e, len(e.Leave) > 0 && d.mightHaveLeftGroup(e.Leave))
 		case *events.Receipt:
 			d.observeReceipt(ctx, e)
 		case *events.Message:
@@ -172,6 +176,7 @@ func (d *whatsappDevice) Close() {
 	d.resetMessageActions()
 	d.feed.clear()
 	d.resetObserved()
+	d.groupNames.clear()
 	d.client.Disconnect()
 	d.stopMaintenance()
 	<-d.maintenanceDone

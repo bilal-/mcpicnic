@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -100,7 +101,14 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 		return result, nil
 	}
 	if op != "send_message" {
-		return d.archive.read(ctx, self, grant, op, in)
+		result, err := d.archive.read(ctx, self, grant, op, in)
+		if page, ok := result.(threadPage); ok && err == nil {
+			if slices.Contains(in.targetCaps, "whatsapp.groups_read") {
+				page = d.labelGroupThreads(ctx, page)
+			}
+			return page, nil
+		}
+		return result, err
 	}
 	if in.directoryJID == "" {
 		if chat, ok := d.historyChatJID(grant, in.Conversation); ok {

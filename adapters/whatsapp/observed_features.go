@@ -197,7 +197,7 @@ func (d *whatsappDevice) executeObserved(ctx context.Context, grant, op string, 
 		return nil, missing
 	}
 	if d.Status() != "ready" {
-		return nil, unavailable
+		return nil, accountOffline
 	}
 	var jid types.JID
 	if op != statusActivity {

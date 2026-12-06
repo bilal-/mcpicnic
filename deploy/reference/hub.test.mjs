@@ -1393,3 +1393,107 @@ test('a bound rate limiter guards only anonymous OAuth endpoints, keyed by path 
   assert.equal(listed.status, 200);
   assert.equal(keys.length, before);
 });
+
+test('read failures carry a known content-free reason and drop unknown ones', async t => {
+  let reply;
+  const s = await setup(t, () => reply());
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...apps.whatsapp.capabilities.map(cap => cap.id))]);
+  const call = async (name, args) => {
+    const result = (await (await s.rpc(grant.access_token, 'tools/call', {name, arguments: {connection_id: 'a1', ...args}})).json()).result;
+    assert.equal(result.isError, true);
+    return JSON.parse(result.content[0].text);
+  };
+  const media = {conversation_id: 'chat', message_id: 'm1'};
+  reply = () => Response.json({code: 'temporarily_unavailable', reason: 'media_download_failed', message: 'x'}, {status: 503});
+  let detail = await call('whatsapp_download_media', media);
+  assert.equal(detail.reason, 'media_download_failed');
+  assert.match(detail.message, /^The account is temporarily unavailable\. Downloading the attachment/);
+  reply = () => Response.json({code: 'not_found', reason: 'media_expired', message: 'x'}, {status: 404});
+  assert.equal((await call('whatsapp_download_media', media)).reason, 'media_expired');
+  // A reason that does not belong to the code, or is unknown, is dropped.
+  reply = () => Response.json({code: 'not_found', reason: 'account_offline', message: 'x'}, {status: 404});
+  detail = await call('whatsapp_download_media', media);
+  assert.deepEqual(detail, {code: 'not_found', message: 'The requested item is unavailable.'});
+  reply = () => Response.json({code: 'temporarily_unavailable', reason: 'private text', message: 'x'}, {status: 503});
+  assert.equal((await call('whatsapp_download_media', media)).reason, undefined);
+  // The hub's own failures.
+  reply = () => Response.json({unexpected: true});
+  assert.equal((await call('whatsapp_download_media', media)).reason, 'invalid_adapter_response');
+  reply = () => { throw new TypeError('network'); };
+  assert.equal((await call('whatsapp_download_media', media)).reason, 'adapter_unreachable');
+  reply = () => { throw new DOMException('timed out', 'TimeoutError'); };
+  assert.equal((await call('whatsapp_download_media', media)).reason, 'adapter_timeout');
+  reply = () => new Response('not json', {headers: {'content-type': 'application/json'}});
+  assert.equal((await call('whatsapp_download_media', media)).reason, 'invalid_adapter_response');
+});
+
+test('write failures never carry a reason', async t => {
+  const s = await setup(t, () => Response.json({code: 'temporarily_unavailable', reason: 'account_offline', message: 'x'}, {status: 503}));
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...apps.whatsapp.capabilities.map(cap => cap.id))]);
+  const result = (await (await s.rpc(grant.access_token, 'tools/call', {name: 'send_message', arguments: {connection_id: 'a1', conversation_id: 'chat', text: 'hi', idempotency_key: 'k-0123456789abcdef'}})).json()).result;
+  assert.deepEqual(JSON.parse(result.content[0].text), {code: 'temporarily_unavailable', message: 'The account is temporarily unavailable.'});
+});
+
+test('a poll tool on another kind of message explains the mismatch', async t => {
+  const s = await setup(t, () => Response.json({code: 'wrong_item_kind', message: 'x'}, {status: 422}));
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...apps.whatsapp.capabilities.map(cap => cap.id))]);
+  const result = (await (await s.rpc(grant.access_token, 'tools/call', {name: 'whatsapp_poll_results', arguments: {connection_id: 'a1', conversation_id: 'chat', message_id: 'm1'}})).json()).result;
+  const detail = JSON.parse(result.content[0].text);
+  assert.equal(detail.code, 'wrong_item_kind');
+  assert.match(detail.message, /not a poll.* Use whatsapp_list_message_items on this account/);
+  const narrow = await s.grant(await s.register(), alice, [s.pick('a1', 'messaging.read', 'whatsapp.poll_read')]);
+  const bare = JSON.parse((await (await s.rpc(narrow.access_token, 'tools/call', {name: 'whatsapp_poll_results', arguments: {connection_id: 'a1', conversation_id: 'chat', message_id: 'm1'}})).json()).result.content[0].text);
+  assert.doesNotMatch(bare.message, /whatsapp_list_message_items/);
+});
+
+test('the adapter cannot claim a hub-only reason, and a proxy error page reads as unreachable', async t => {
+  let reply;
+  const s = await setup(t, () => reply());
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...apps.whatsapp.capabilities.map(cap => cap.id))]);
+  const call = async () => JSON.parse((await (await s.rpc(grant.access_token, 'tools/call', {name: 'whatsapp_download_media', arguments: {connection_id: 'a1', conversation_id: 'chat', message_id: 'm1'}})).json()).result.content[0].text);
+  reply = () => Response.json({code: 'temporarily_unavailable', reason: 'adapter_timeout', message: 'x'}, {status: 503});
+  assert.equal((await call()).reason, undefined);
+  reply = () => new Response('<html>Bad gateway</html>', {status: 502, headers: {'content-type': 'text/html'}});
+  assert.equal((await call()).reason, 'adapter_unreachable');
+});
+
+test('an unrecognized adapter code cannot borrow a diagnosis', async t => {
+  const s = await setup(t, () => Response.json({code: 'mystery', reason: 'account_offline', message: 'x'}, {status: 503}));
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...apps.whatsapp.capabilities.map(cap => cap.id))]);
+  const result = (await (await s.rpc(grant.access_token, 'tools/call', {name: 'whatsapp_download_media', arguments: {connection_id: 'a1', conversation_id: 'chat', message_id: 'm1'}})).json()).result;
+  assert.deepEqual(JSON.parse(result.content[0].text), {code: 'temporarily_unavailable', message: 'The account is temporarily unavailable.'});
+});
+
+test('a chat list with group names is withheld when the group permission is revoked in flight', async t => {
+  let revoke = false;
+  const s = await setup(t, async () => {
+    if (revoke) await s.db.prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?')
+      .bind(JSON.stringify(['messaging.read']), 'a1').run();
+    return Response.json({threads: [{conversation_id: 'group', label: 'Team'}], history_coverage: 'partial'});
+  });
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', 'messaging.read', 'whatsapp.groups_read')]);
+  const list = async () => (await (await s.rpc(grant.access_token, 'tools/call', {name: 'list_threads', arguments: {connection_id: 'a1'}})).json()).result;
+  assert.equal((await list()).structuredContent.threads[0].label, 'Team');
+  assert.equal(s.calls.at(-1).targetCapabilities, 'whatsapp.groups_read');
+  revoke = true;
+  assert.equal(JSON.parse((await list()).content[0].text).code, 'access_denied');
+  // Without the group permission no names are requested, and the list is released.
+  revoke = false;
+  const plain = await s.grant(await s.register(), alice, [s.pick('a1', 'messaging.read')]);
+  const result = (await (await s.rpc(plain.access_token, 'tools/call', {name: 'list_threads', arguments: {connection_id: 'a1'}})).json()).result;
+  assert.equal(result.isError, undefined);
+});
+
+test('a read result is withheld when its own permission is revoked in flight', async t => {
+  let revoke = false;
+  const s = await setup(t, async () => {
+    if (revoke) await s.db.prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?')
+      .bind(JSON.stringify(['whatsapp.groups_read']), 'a1').run();
+    return Response.json({threads: [{conversation_id: 'direct', label: 'Ada'}], history_coverage: 'partial'});
+  });
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', 'messaging.read', 'whatsapp.groups_read')]);
+  const list = async () => (await (await s.rpc(grant.access_token, 'tools/call', {name: 'list_threads', arguments: {connection_id: 'a1'}})).json()).result;
+  assert.equal((await list()).structuredContent.threads[0].label, 'Ada');
+  revoke = true;
+  assert.equal(JSON.parse((await list()).content[0].text).code, 'access_denied');
+});
