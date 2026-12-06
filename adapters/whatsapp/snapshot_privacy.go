@@ -20,7 +20,8 @@ func protectedConversation(c *waHistorySync.Conversation) bool {
 // or edit protocol message names its target, which counts only when matches
 // accepts the target's chat address. A revoke stub or revoke timestamp removes
 // the entry itself. protocol is true for every revoke or edit protocol message,
-// whether or not its target matched.
+// whether or not its target matched. removes can be true with an empty id when
+// a matched target carries no ID; callers that need that case check removes.
 func snapshotRemoval(w *waWeb.WebMessageInfo, matches func(string) bool) (id string, removes, protocol bool) {
 	if pm := w.GetMessage().GetProtocolMessage(); pm != nil && (pm.GetType() == waE2E.ProtocolMessage_REVOKE || pm.GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT) {
 		if target := pm.GetKey(); matches(target.GetRemoteJID()) {

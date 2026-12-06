@@ -93,9 +93,9 @@ func TestOwnerImportRevokeStubsRemoveAndBlockText(t *testing.T) {
 	}
 }
 
-// Rich message items from a phone snapshot honour the same deletion records.
-// The history-cache merge blocks these IDs first; the rich-item pass repeats
-// the check so it does not depend on that order.
+// A later phone snapshot's revoke stub or revoke timestamp removes a rich item
+// that an earlier snapshot already added to the watch. Only the rich-item
+// removal pass can do this; the history merge does not touch captured items.
 func TestHistoryRichItemsDropRevokeStubs(t *testing.T) {
 	d, _ := historyFixture(t)
 	defer d.resetMessageActions()
@@ -113,18 +113,27 @@ func TestHistoryRichItemsDropRevokeStubs(t *testing.T) {
 		w.Message.Message = &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{Mimetype: new("application/pdf"), FileName: new(id + ".pdf"), FileLength: new(uint64(5)), DirectPath: new("/v/t/" + id)}}
 		return w
 	}
-	snapshot := &waHistorySync.HistorySync{SyncType: waHistorySync.HistorySync_RECENT_CONVERSATIONS_ON_DEMAND.Enum(), Conversations: []*waHistorySync.Conversation{
-		{ID: new(jid), Messages: []*waHistorySync.HistorySyncMsg{
-			doc("kept"), doc("stubbed"), doc("stamped"),
-			snapshotRevokeStub(jid, "stubbed", now), snapshotRevokeStamp(jid, "stamped", now),
-		}},
-	}}
-	d.observeHistory(t.Context(), historyNotification(t, d, "peer-1", "rich", snapshot))
+	bundle := func(msgs ...*waHistorySync.HistorySyncMsg) *waHistorySync.HistorySync {
+		return &waHistorySync.HistorySync{SyncType: waHistorySync.HistorySync_RECENT_CONVERSATIONS_ON_DEMAND.Enum(), Conversations: []*waHistorySync.Conversation{{ID: new(jid), Messages: msgs}}}
+	}
+	scope := actionScope{"grant", d.archive.threadID(jid)}
+	names := func() []string {
+		var out []string
+		for _, item := range d.actionItems(scope, 10)["items"].([]actionItem) {
+			out = append(out, item.Filename)
+		}
+		slices.Sort(out)
+		return out
+	}
+	d.observeHistory(t.Context(), historyNotification(t, d, "peer-1", "rich", bundle(doc("kept"), doc("stubbed"), doc("stamped"))))
 	if state := historyCall(t, d, "grant", "whatsapp_request_history_items", in).(historyState); state.State != "received" {
 		t.Fatal(state)
 	}
-	items := d.actionItems(actionScope{"grant", d.archive.threadID(jid)}, 10)["items"].([]actionItem)
-	if len(items) != 1 || items[0].Filename != "kept.pdf" {
-		t.Fatal(items)
+	if got := names(); !slices.Equal(got, []string{"kept.pdf", "stamped.pdf", "stubbed.pdf"}) {
+		t.Fatalf("setup items %q", got)
+	}
+	d.observeHistory(t.Context(), historyNotification(t, d, "peer-1", "rich-later", bundle(snapshotRevokeStub(jid, "stubbed", now), snapshotRevokeStamp(jid, "stamped", now))))
+	if got := names(); !slices.Equal(got, []string{"kept.pdf"}) {
+		t.Fatalf("after revoke stubs: %q", got)
 	}
 }
