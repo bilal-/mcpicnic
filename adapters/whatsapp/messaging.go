@@ -40,9 +40,10 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 	if err := d.archive.resolveDirectory(grant, &in); err != nil {
 		return nil, err
 	}
-	// Previously reserved sends may still be checked after their short-lived
-	// directory handle expires; the send path rejects any fresh dispatch.
-	if in.directoryExpired && op != "send_message" {
+	// Previously reserved sends, text or rich, may still be checked after
+	// their short-lived directory handle expires; each send path rejects any
+	// fresh dispatch.
+	if in.directoryExpired && op != "send_message" && !(isMessageAction(op) && !actionReadOnly(op)) {
 		return nil, missing
 	}
 	if isMessageAction(op) {

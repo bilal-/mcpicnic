@@ -323,6 +323,10 @@ func (d *whatsappDevice) sendActionWith(ctx context.Context, grant, op string, i
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
+	// An expired directory handle may only recover a reserved result.
+	if in.directoryExpired {
+		return nil, missing
+	}
 	if !ready {
 		return nil, unavailable
 	}
