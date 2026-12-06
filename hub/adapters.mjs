@@ -1,6 +1,6 @@
 import { hash, readBody, validConnection } from './common.mjs';
 import { apps } from './catalog.mjs';
-import { adapterReason, failure, knownError, success } from './results.mjs';
+import { adapterReason, failure, knownError, knownReason, success } from './results.mjs';
 import { presentWhatsapp, whatsappRefusal, whatsappHint } from './whatsapp.mjs';
 
 export const historicalItemReads = new Set([
@@ -157,9 +157,9 @@ export async function execute(env, grant, row, name, args, fetcher, access) {
           : 'temporarily_unavailable';
       // A reason on a write could read as proof that nothing was sent, so only reads carry one.
       // An unrecognized code cannot borrow a diagnosis for the fallback code.
-      const reason = !mutating && recognized ? adapterReason(value?.reason) : undefined;
+      const reason = !mutating && recognized && knownReason(code, adapterReason(value?.reason)) ? value.reason : undefined;
       return (row.app_id === 'whatsapp' && whatsappRefusal(name, code, value, row)) ||
-        failure(code, reason, row.app_id === 'whatsapp' ? whatsappHint(name, code, row) : '');
+        failure(code, reason, row.app_id === 'whatsapp' ? whatsappHint(name, code, row, reason) : '');
     }
     // Only the hub can attach a recent-index page after checking both permissions.
     if (row.app_id === 'whatsapp' && ['list_threads', 'whatsapp_list_history_chats'].includes(name) && value && Object.hasOwn(value, 'indexed_page'))

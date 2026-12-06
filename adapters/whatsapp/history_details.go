@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -27,6 +28,9 @@ type historyChatDetail struct {
 type historyRecipient struct {
 	ID    string `json:"participant_id"`
 	Label string `json:"label,omitempty"`
+	// peer marks the other person in a direct chat; unnamed marks a recipient
+	// WhatsApp sent no name for, whose label is empty or the phone number.
+	peer, unnamed bool
 }
 type historyReceipt struct {
 	historyRecipient
@@ -89,6 +93,17 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 		indexed, err = d.recentHistoryReferences(ctx, grant, &in, limit)
 		if err != nil {
 			return nil, unavailable
+		}
+	}
+	// The caller's own chat name from the recent index, which this request may
+	// read. It replaces a placeholder only in this response.
+	// The verified alternate address can hold the name when the index saw
+	// the chat under its other address.
+	var indexLabel string
+	if in.Conversation != "" && in.shareReadIDs {
+		indexLabel = d.archive.threadLabel(ctx, in.Conversation)
+		if indexLabel == "" && in.directoryAltID != "" {
+			indexLabel = d.archive.threadLabel(ctx, in.directoryAltID)
 		}
 	}
 	h := &d.historical
@@ -259,7 +274,49 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 		}
 		result.Messages = append(result.Messages, m)
 	}
+	// The phone can report a direct chat under its other verified address, so
+	// the reply uses the phone's IDs, like the other history tools. The
+	// caller's own index name still applies when the pair is verified.
+	if in.Conversation != "" && (original == in.Conversation ||
+		!s.conflictingHistoryPeer(original, in.Conversation) && !s.conflictingHistoryPeer(in.Conversation, original)) {
+		// Later pages omit the chat row, so pass the phone's chat name too.
+		phoneLabel := meta.chats[in.Conversation].Label
+		if placeholderLabel(phoneLabel, in.Conversation) {
+			phoneLabel = ""
+		}
+		labelHistoryDetails(&result, phoneLabel, indexLabel)
+	}
 	return result, nil
+}
+
+// labelHistoryDetails replaces placeholder names in a one-chat response, using
+// the phone's chat name first and then the recent index's. It works on copies,
+// so the session keeps its own labels for later calls.
+func labelHistoryDetails(result *historyDetailsPage, phoneLabel, indexLabel string) {
+	label := cmp.Or(phoneLabel, indexLabel)
+	for i, c := range result.Chats {
+		if placeholderLabel(c.Label, c.ID) && label != "" {
+			c.Label = label
+		}
+		result.Chats[i] = c
+	}
+	for i, m := range result.Messages {
+		if label != "" {
+			m.Receipts = slices.Clone(m.Receipts)
+			for j := range m.Receipts {
+				if r := &m.Receipts[j]; r.peer && r.unnamed {
+					r.Label = label
+				}
+			}
+			m.Reactions = slices.Clone(m.Reactions)
+			for j := range m.Reactions {
+				if r := &m.Reactions[j]; r.peer && r.unnamed {
+					r.Label = label
+				}
+			}
+		}
+		result.Messages[i] = m
+	}
 }
 
 func (s *historySession) detailMessageBlocked(id, canonical string, native *types.MessageInfo) bool {
@@ -375,6 +432,9 @@ func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, bl
 			settings.Pinned = &pinned
 		}
 		meta.chats[cid] = settings
+		// The other person in a direct chat; never the self-chat.
+		self := d.self.Load()
+		direct := j.Server != types.GroupServer && (self == nil || j != self.jid && j != self.lid)
 		for _, event := range c.GetMessages() {
 			w := event.GetMessage()
 			k := w.GetKey()
@@ -425,6 +485,8 @@ func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, bl
 							continue
 						}
 					}
+					// In a direct chat every accepted receipt is from the other person.
+					person.peer = direct
 					receipt := historyReceipt{person, historyReceiptTime(r.GetReceiptTimestamp(), now), historyReceiptTime(r.GetReadTimestamp(), now), historyReceiptTime(r.GetPlayedTimestamp(), now)}
 					if receipt.DeliveredAt == "" && receipt.ReadAt == "" && receipt.PlayedAt == "" {
 						continue
@@ -451,6 +513,7 @@ func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, bl
 				if !ok {
 					continue
 				}
+				person.peer = direct && !key.GetFromMe()
 				detail.Reactions = append(detail.Reactions, historyReaction{person, bounded(reaction.GetText(), 128)})
 				meta.participants++
 			}
@@ -464,10 +527,11 @@ func (d *whatsappDevice) historyPerson(grant, raw string, names map[string]strin
 		return historyRecipient{}, false
 	}
 	label := names[raw]
-	if label == "" && j.Server == types.DefaultUserServer {
+	unnamed := label == ""
+	if unnamed && j.Server == types.DefaultUserServer {
 		label = "+" + bounded(j.User, 32)
 	}
-	return historyRecipient{d.archive.mac("history-participant", grant, j.String()), label}, true
+	return historyRecipient{ID: d.archive.mac("history-participant", grant, j.String()), Label: label, unnamed: unnamed}, true
 }
 func historyReceiptTime(seconds int64, now time.Time) string {
 	if seconds <= 0 || seconds > now.Add(time.Minute).Unix() {

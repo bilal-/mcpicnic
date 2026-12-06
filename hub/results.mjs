@@ -18,7 +18,7 @@ const errorMessages = {
 const reasonMessages = {
   temporarily_unavailable: {
     account_offline: 'The linked device is not connected to WhatsApp right now. Check that the phone is online, then retry.',
-    history_session_ended: 'The ten-minute phone history session ended or was replaced during this call. Repeat the request to start a new session.',
+    history_session_ended: 'The phone history session for this authorization ended during this call. Parallel calls share one session and do not replace it. Repeat the request without the old cursor to start a new session.',
     history_busy: 'Too many phone history requests are open on this account. Wait a few minutes for them to finish, then retry.',
     phone_request_failed: 'WhatsApp did not accept the request to the phone. Retry later.',
     media_download_failed: 'Downloading the attachment from WhatsApp failed. Retry later; the file may still be available.',
@@ -28,7 +28,8 @@ const reasonMessages = {
     invalid_adapter_response: 'The WhatsApp service returned a response MCPicnic could not check, so it was withheld. Retry the request.'
   },
   not_found: {
-    media_expired: 'WhatsApp no longer serves this attachment. The message may remain visible on the phone.'
+    media_expired: 'WhatsApp no longer serves this attachment. The message may remain visible on the phone.',
+    media_unavailable: 'WhatsApp did not return a usable copy of this attachment, so retrying is unlikely to help. Open it on the phone.'
   },
   unsupported: {
     attachment_too_large: 'The attachment exceeds the 1 MiB inline limit. Open it on the phone.'

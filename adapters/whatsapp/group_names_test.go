@@ -256,3 +256,93 @@ func TestMemberHandlesStayRandom(t *testing.T) {
 		t.Fatal("member handles must not repeat")
 	}
 }
+
+type slowDirectory struct {
+	*fixtureDirectory
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s slowDirectory) groups(ctx context.Context) ([]directoryEntry, error) {
+	close(s.started)
+	<-s.release
+	return s.fixtureDirectory.groups(ctx)
+}
+
+func TestConcurrentFirstListsBothShowSubjects(t *testing.T) {
+	d, provider := directoryFixture(t)
+	ctx := t.Context()
+	caps := opInput{Limit: 10, targetCaps: []string{"whatsapp.groups_read"}}
+	if _, err := d.execute(ctx, "g", "list_threads", opInput{Limit: 10}); err != nil {
+		t.Fatal(err)
+	}
+	jid := types.NewJID("111", types.GroupServer).String()
+	if err := d.archive.put(ctx, jid, "m", "Group x", "S", "hi", time.Now(), false); err != nil {
+		t.Fatal(err)
+	}
+	slow := slowDirectory{provider, make(chan struct{}), make(chan struct{})}
+	d.directory = slow
+	labels := make(chan string, 2)
+	list := func() {
+		r, err := d.execute(ctx, "g", "list_threads", caps)
+		if err != nil {
+			labels <- "error"
+			return
+		}
+		for _, th := range r.(threadPage).Threads {
+			if th.ID == d.archive.threadID(jid) {
+				labels <- th.Label
+				return
+			}
+		}
+		labels <- "missing"
+	}
+	go list()
+	<-slow.started // the first list is fetching subjects
+	go list()
+	time.Sleep(50 * time.Millisecond) // let the second list reach the wait
+	close(slow.release)
+	for range 2 {
+		if got := <-labels; got != "Second group" {
+			t.Fatal("a concurrent first list showed", got)
+		}
+	}
+	if provider.groupCalls != 1 {
+		t.Fatal("concurrent lists should share one fetch", provider.groupCalls)
+	}
+}
+
+type blockingDirectory struct {
+	*fixtureDirectory
+	started chan struct{}
+}
+
+func (b blockingDirectory) groups(ctx context.Context) ([]directoryEntry, error) {
+	close(b.started)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestLogoutCancelsPendingSubjectFetch(t *testing.T) {
+	d, provider := directoryFixture(t)
+	block := blockingDirectory{provider, make(chan struct{})}
+	d.directory = block
+	ctx, cancel := context.WithCancel(t.Context())
+	go d.refreshGroupSubjects(ctx)
+	<-block.started
+	cancel() // the list that started the fetch gives up
+	d.groupNames.clear()
+	finished := make(chan struct{})
+	go func() { d.groupNames.work.Wait(); close(finished) }()
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("logout did not stop the pending fetch")
+	}
+	// A list after logout starts its own fetch instead of waiting on the old one.
+	d.directory = provider
+	d.refreshGroupSubjects(t.Context())
+	if d.groupNames.names[types.NewJID("111", types.GroupServer).String()] != "Second group" {
+		t.Fatal("a list after logout waited on the cancelled fetch")
+	}
+}

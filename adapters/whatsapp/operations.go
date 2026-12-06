@@ -58,6 +58,7 @@ var (
 	mediaDownloadFailed = because(unavailable, "media_download_failed")
 	mediaSizeMismatch   = because(unavailable, "media_size_mismatch")
 	mediaExpired        = because(missing, "media_expired")
+	mediaUnavailable    = because(missing, "media_unavailable")
 	attachmentTooLarge  = &opError{Code: "unsupported", Message: "The attachment exceeds the inline size limit.", Reason: "attachment_too_large", status: 413}
 )
 
