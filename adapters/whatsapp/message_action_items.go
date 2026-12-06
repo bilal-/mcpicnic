@@ -456,18 +456,18 @@ func (d *whatsappDevice) observeGrantedActionMessage(grant string, event *events
 	}
 }
 
-// Both of the account's own addresses are already canonicalized by chatJID.
-// A stale or conflicting contact lookup must never bind a DM to the self chat.
-func (d *whatsappDevice) actionAlternate(ctx context.Context, jid types.JID) (alternate types.JID, conflictingSelf bool) {
-	other, err := d.knownAlternate(ctx, jid)
-	if err != nil || other.IsEmpty() {
+// Both of the account's own addresses are already canonicalized by chatJID,
+// so the self chat needs no alternate. A mapping that fails verification is
+// reported as conflicting so existing watches under either address are dropped.
+func (d *whatsappDevice) actionAlternate(ctx context.Context, jid types.JID) (alternate types.JID, conflicting bool) {
+	if self := d.self.Load(); self != nil && d.chatJID(jid) == self.jid {
 		return types.EmptyJID, false
 	}
-	self := d.self.Load()
-	if self != nil && (d.chatJID(jid) == self.jid || d.chatJID(other) == self.jid) {
-		return types.EmptyJID, d.chatJID(jid) != d.chatJID(other)
+	r, err := d.verifiedAlternate(ctx, jid)
+	if err != nil {
+		return types.EmptyJID, false
 	}
-	return other, false
+	return r.jid, r.ambiguous
 }
 
 // The SDK may first learn a contact's PN/LID mapping while processing a live

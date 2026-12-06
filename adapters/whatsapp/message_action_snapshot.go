@@ -70,8 +70,8 @@ func (d *whatsappDevice) actionParticipant(ctx context.Context, j, alternate typ
 	if alt := alternate.ToNonAD(); alt.Server == types.HiddenUserServer {
 		j = alt
 	} else if j.Server == types.DefaultUserServer && d.directory != nil {
-		if lid, e := d.directory.alternate(ctx, j); e == nil && lid.Server == types.HiddenUserServer {
-			j = lid
+		if lid, e := d.verifiedAlternate(ctx, j); e == nil && lid.jid.Server == types.HiddenUserServer {
+			j = lid.jid
 		}
 	}
 	return d.archive.mac("action-participant", j.String())

@@ -197,7 +197,8 @@ func (d *whatsappDevice) readAccountVia(ctx context.Context, c accountReader, gr
 		var alternate types.JID
 		if d.directory != nil {
 			// An unavailable local mapping still permits an exact-address observation.
-			alternate, _ = d.knownAlternate(timed, target.jid)
+			verified, _ := d.verifiedAlternate(timed, target.jid)
+			alternate = verified.jid
 		}
 		return observeAccountPresence(timed, c, target.jid, alternate)
 	default:

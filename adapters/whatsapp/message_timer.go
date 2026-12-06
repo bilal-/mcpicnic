@@ -99,8 +99,8 @@ func (d *whatsappDevice) validPrimaryTimerSync(ctx context.Context, e *events.Me
 		if d.directory == nil {
 			return false
 		}
-		alt, err := d.knownAlternate(ctx, chat)
-		if err != nil || alt != j.ToNonAD() {
+		alt, err := d.verifiedAlternate(ctx, chat)
+		if err != nil || alt.jid != j.ToNonAD() {
 			return false
 		}
 	}
@@ -139,16 +139,17 @@ func (d *whatsappDevice) directChatTimerAt(ctx context.Context, j types.JID, at 
 
 	other := j
 	if d.directory != nil {
-		alt, err := d.knownAlternate(ctx, j.ToNonAD())
+		alt, err := d.verifiedAlternate(ctx, j.ToNonAD())
 		if err != nil {
 			// A newer active timer may be stored under the alternate address.
 			return 0, false, err
 		}
-		if !alt.IsEmpty() {
-			if self := d.self.Load(); self != nil && (d.chatJID(j) == self.jid) != (d.chatJID(alt) == self.jid) {
-				return 0, false, unavailable
-			}
-			other = alt
+		if alt.ambiguous {
+			// An unverified mapping could still hide an active timer.
+			return 0, false, unavailable
+		}
+		if !alt.jid.IsEmpty() {
+			other = alt.jid
 		}
 	}
 	version := d.archive.timers.version.Load()

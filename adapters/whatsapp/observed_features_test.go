@@ -261,6 +261,8 @@ func TestProviderSQLSettingsMissingAndKnown(t *testing.T) {
 	}
 	lid := types.NewJID("999001", types.HiddenUserServer)
 	adapter := &whatsappDevice{client: whatsmeow.NewClient(device, nil), directory: &fixtureDirectory{pn: peer, lid: lid}}
+	// Address verification needs the linked account's identity, as on a connected device.
+	adapter.setIdentity(*device.ID, types.EmptyJID)
 	res, err = adapter.currentChatSettings(t.Context(), lid)
 	if err != nil || res.Pinned == nil || !*res.Pinned {
 		t.Fatal("known phone-address settings not found from verified LID", err)
