@@ -186,7 +186,28 @@ type accountRef struct {
 	post    int
 	kind    string
 	expired bool
+	// source is the permission of the list that issued a member (wam.) ID.
+	source string
 }
+
+// memberSources maps each list that issues member IDs to its permission. A
+// member ID is usable only while the grant still holds that permission.
+var memberSources = map[string]string{
+	"whatsapp_list_community_members": "whatsapp.community_members_read",
+	"whatsapp_list_group_members":     "whatsapp.members_read",
+	"whatsapp_list_join_requests":     "whatsapp.join_requests_read",
+	"whatsapp_list_blocked":           "whatsapp.blocks_read",
+}
+
+func memberSource(permission string) bool {
+	for _, p := range memberSources {
+		if p == permission {
+			return true
+		}
+	}
+	return false
+}
+
 type accountItem struct {
 	ID        string `json:"id"`
 	Label     string `json:"label"`
@@ -221,6 +242,13 @@ func (a *archive) accountHandle(grant string, ref accountRef) (string, error) {
 		raw = append(raw, ':')
 		raw = strconv.AppendInt(raw, int64(ref.post), 10)
 	}
+	if ref.kind == "wam." {
+		if !memberSource(ref.source) {
+			return "", invalid
+		}
+		raw = append(raw, ':')
+		raw = append(raw, ref.source...)
+	}
 	return ref.kind + base64.RawURLEncoding.EncodeToString(g.Seal(nil, nil, raw, []byte(a.mac("directory-aad", ref.kind, grant)))), nil
 }
 
@@ -252,6 +280,12 @@ func (a *archive) decodeAccountRef(grant, id string) (accountRef, error) {
 		}
 		ref.post, err = strconv.Atoi(value)
 		if err != nil || ref.post <= 0 {
+			return ref, missing
+		}
+	}
+	if kind == "wam." {
+		address, ref.source, ok = strings.Cut(address, ":")
+		if !ok || !memberSource(ref.source) {
 			return ref, missing
 		}
 	}
@@ -362,6 +396,16 @@ func (d *whatsappDevice) executeAccountAction(ctx context.Context, grant, op str
 	member, err := d.accountTarget(ctx, grant, in.MemberID, memberKinds)
 	if err != nil {
 		return nil, err
+	}
+	// Directory handles also need their directory permission, so revoking it
+	// takes effect here even if a caller skips the hub's own check.
+	for _, ref := range []accountRef{target, member} {
+		if k, ok := handleDirectory(ref.kind); ok && !slices.Contains(in.targetCaps, k.cap) {
+			return nil, denied
+		}
+		if ref.kind == "wam." && !slices.Contains(in.targetCaps, ref.source) {
+			return nil, denied
+		}
 	}
 	if spec.read {
 		if target.expired {

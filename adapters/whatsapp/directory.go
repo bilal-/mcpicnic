@@ -35,6 +35,24 @@ func operationDirectory(op string) (dirKind, bool) {
 	}
 	return dirKind{}, false
 }
+
+// parseTargetCapabilities reads the hub's single, space-separated list of
+// directory permissions that unlock handles in account action arguments.
+// Names this adapter does not know unlock nothing and are dropped, so a newer
+// hub cannot break unrelated calls.
+func parseTargetCapabilities(values []string) ([]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	caps := strings.Fields(values[0])
+	if len(values) != 1 || len(caps) == 0 {
+		return nil, denied
+	}
+	return slices.DeleteFunc(caps, func(c string) bool {
+		return !memberSource(c) && !slices.ContainsFunc(directoryKinds, func(k dirKind) bool { return k.cap == c })
+	}), nil
+}
+
 func handleDirectory(id string) (dirKind, bool) {
 	for _, k := range directoryKinds {
 		if strings.HasPrefix(id, k.prefix) {
@@ -61,8 +79,6 @@ func (w whatsAppDirectory) contacts(ctx context.Context) (map[types.JID]types.Co
 	if err != nil {
 		return nil, err
 	}
-	// Prefer one entry when the device already knows both addresses for the
-	// same person. A push name on its own is not evidence of a prior chat.
 	var pns []types.JID
 	for j := range contacts {
 		if j.Server == types.DefaultUserServer {
@@ -75,16 +91,41 @@ func (w whatsAppDirectory) contacts(ctx context.Context) (map[types.JID]types.Co
 		if err != nil {
 			return nil, err
 		}
-		for pn, lid := range mapping {
-			if c, exists := contacts[lid]; exists {
-				if contactLabel(contacts[pn]) == "" {
-					contacts[pn] = c
-				}
-				delete(contacts, lid)
-			}
+		var own []types.JID
+		if id := w.client.Store.ID; id != nil {
+			own = append(own, id.ToNonAD())
+		}
+		own = append(own, w.client.Store.LID.ToNonAD())
+		if err = mergeContactAliases(ctx, contacts, mapping, w.client.Store.LIDs.GetPNForLID, own...); err != nil {
+			return nil, err
 		}
 	}
 	return contacts, nil
+}
+
+// mergeContactAliases keeps one entry when the device knows both addresses
+// for the same person. Like verifiedAlternate, a PN-to-LID pair counts only
+// when the LID maps back to the same PN, and never for the account's own
+// addresses. A push name on its own is not evidence of a prior chat.
+func mergeContactAliases(ctx context.Context, contacts map[types.JID]types.ContactInfo, lidsForPNs map[types.JID]types.JID, pnForLID func(context.Context, types.JID) (types.JID, error), own ...types.JID) error {
+	for pn, lid := range lidsForPNs {
+		c, exists := contacts[lid]
+		if !exists || slices.Contains(own, pn) || slices.Contains(own, lid) {
+			continue
+		}
+		back, err := pnForLID(ctx, lid)
+		if err != nil {
+			return err
+		}
+		if back != pn {
+			continue
+		}
+		if contactLabel(contacts[pn]) == "" {
+			contacts[pn] = c
+		}
+		delete(contacts, lid)
+	}
+	return nil
 }
 func contactLabel(c types.ContactInfo) string {
 	return cmp.Or(strings.TrimSpace(c.FullName), strings.TrimSpace(c.FirstName), strings.TrimSpace(c.BusinessName), strings.TrimSpace(c.PushName))

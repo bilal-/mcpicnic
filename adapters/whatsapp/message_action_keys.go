@@ -68,11 +68,11 @@ func (d *whatsappDevice) indexedActionRecord(ctx context.Context, chat, id strin
 		if !directJID(j) || d.directory == nil {
 			return nil, missing
 		}
-		peer, err := d.directory.alternate(ctx, j)
+		peer, err := d.verifiedAlternate(ctx, j)
 		if err != nil {
 			return nil, unavailable
 		}
-		if !directJID(peer) || a.threadID(d.chatJID(peer).String()) != chat {
+		if peer.jid.IsEmpty() || a.threadID(d.chatJID(peer.jid).String()) != chat {
 			return nil, missing
 		}
 	}

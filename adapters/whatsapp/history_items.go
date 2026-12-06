@@ -196,7 +196,7 @@ func (d *whatsappDevice) consumeHistoryActionItems(grant string, j types.JID, s 
 	}
 	for _, c := range blob.GetConversations() {
 		native, err := types.ParseJID(canonicalHistoryAddress(c.GetID()))
-		if err != nil || (!matchesHistoryChat(cid, verifiedAlternate, d.archive.threadID(native.String()), "") && historyConversationAlternate(c, native) != j) || s.blockedChats[d.archive.threadID(native.String())] || c.GetLocked() || c.GetEphemeralExpiration() != 0 || c.GetAfterReadDuration() != 0 || c.GetIsParentGroup() {
+		if err != nil || (!matchesHistoryChat(cid, verifiedAlternate, d.archive.threadID(native.String()), "") && historyConversationAlternate(c, native) != j) || s.blockedChats[d.archive.threadID(native.String())] || protectedConversation(c) {
 			continue
 		}
 		// Process removals first, including chunks where a deletion record
@@ -207,14 +207,7 @@ func (d *whatsappDevice) consumeHistoryActionItems(grant string, j types.JID, s 
 			if k == nil || len(k.GetID()) > 256 || !matchesHistoryJID(c, k.GetRemoteJID()) {
 				continue
 			}
-			removed := ""
-			if pm := w.GetMessage().GetProtocolMessage(); pm != nil && (pm.GetType() == waE2E.ProtocolMessage_REVOKE || pm.GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT) {
-				if target := pm.GetKey(); matchesHistoryJID(c, target.GetRemoteJID()) {
-					removed = target.GetID()
-				}
-			} else if w.GetMessageStubType() == waWeb.WebMessageInfo_REVOKE || w.GetRevokeMessageTimestamp() != 0 {
-				removed = k.GetID()
-			}
+			removed, _, _ := snapshotRemoval(w, func(raw string) bool { return matchesHistoryJID(c, raw) })
 			if removed != "" {
 				d.removeHistoricalText(s, d.archive.messageID(chat, removed))
 				d.removeActionItems(j, removed, time.Time{})

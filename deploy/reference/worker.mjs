@@ -1,4 +1,4 @@
-import { handleHub, isHubRoute, needsHubAccount, forgetConnection } from '../../hub/index.mjs';
+import { handleHub, isHubRoute, needsHubAccount, forgetConnection, rateLimited } from '../../hub/index.mjs';
 import { hash, randomToken, validToken, json, readBody } from '../../hub/common.mjs';
 
 const sessionName = '__Host-mcpicnic-owner';
@@ -130,7 +130,7 @@ export async function route(request, env, fetcher = fetch) {
     request.headers.get('Origin') !== origin
   )
     return json({}, 403);
-  if (pathname === '/owner/sign-in') return authenticate(request, env);
+  if (pathname === '/owner/sign-in') return (await rateLimited(request, env, pathname)) || authenticate(request, env);
   if (
     pathname.startsWith('/manage/') ||
     pathname === '/owner/session' ||

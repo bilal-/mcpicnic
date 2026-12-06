@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import test from 'node:test';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { handleHub, forgetConnection } from '../../hub/index.mjs';
@@ -21,8 +21,11 @@ async function setup(t, respond) {
   t.after(() => mf.dispose());
   const db = await mf.getD1Database('AUTH');
   await db.prepare('CREATE TABLE invites (google_subject TEXT UNIQUE)').run();
-  const migration = await readFile(new URL('../../hub/migrations/0003_hub.sql', import.meta.url), 'utf8');
-  for (const statement of migration.split(';').filter((s) => s.trim())) await db.prepare(statement).run();
+  const migrations = new URL('../../hub/migrations/', import.meta.url);
+  for (const name of (await readdir(migrations)).filter((n) => n.endsWith('.sql')).sort()) {
+    const migration = await readFile(new URL(name, migrations), 'utf8');
+    for (const statement of migration.split(';').filter((s) => s.trim())) await db.prepare(statement).run();
+  }
   for (const member of [alice, bob])
     await db.prepare('INSERT INTO invites VALUES (?)').bind(member.google_subject).run();
   const env = {
@@ -58,6 +61,7 @@ async function setup(t, respond) {
       connection,
       args,
       directoryCapability: headers.get('X-MCPicnic-Directory-Capability'),
+      targetCapabilities: headers.get('X-MCPicnic-Target-Capabilities'),
       historyWait: headers.get('X-MCPicnic-History-Wait'),
       messageRead: headers.get('X-MCPicnic-Message-Read'), richRead: headers.get('X-MCPicnic-Rich-Read'), contactRef: headers.get('X-MCPicnic-Contact-Reference'), historyRef: headers.get('X-MCPicnic-History-Read')
     });
@@ -1309,4 +1313,83 @@ test('a member can edit one shared account while its assistant remains connected
   assert.deepEqual(await inboxIds(issued.access_token), ['a1', 'a2']);
   await s.call('/api/grants/' + grantId, { method: 'DELETE', headers: jsonHeaders }, alice);
   assert.equal((await edit(read, send)).status, 404);
+});
+
+test('downloads return image and audio parts directly and other files as an attachment resource', async t => {
+  let media;
+  const s = await setup(t, name => ['whatsapp_download_media', 'whatsapp_download_status_media'].includes(name) && Response.json(media));
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...apps.whatsapp.capabilities.map(cap => cap.id))]);
+  const call = async (name, args) => (await (await s.rpc(grant.access_token, 'tools/call', {name, arguments: {connection_id: 'a1', ...args}})).json()).result;
+  for (const [mime, part] of [
+    ['image/jpeg', {type: 'image', mimeType: 'image/jpeg', data: 'AQID'}],
+    ['audio/ogg', {type: 'audio', mimeType: 'audio/ogg', data: 'AQID'}],
+    ['application/pdf', {type: 'resource', resource: {uri: 'mcpicnic:attachment/m%2F1', mimeType: 'application/pdf', blob: 'AQID'}}]
+  ]) {
+    media = {data_base64: 'AQID', mime_type: mime, size: 3, filename: 'fixture'};
+    const result = await call('whatsapp_download_media', {conversation_id: 'chat', message_id: 'm/1'});
+    assert.deepEqual(result.content, [part]);
+    assert.deepEqual(result.structuredContent, media);
+  }
+  media = {data_base64: 'AQID', mime_type: 'video/mp4', size: 3, filename: 'status'};
+  const status = await call('whatsapp_download_status_media', {item_id: 'item 1'});
+  assert.deepEqual(status.content, [{type: 'resource', resource: {uri: 'mcpicnic:attachment/item%201', mimeType: 'video/mp4', blob: 'AQID'}}]);
+});
+
+test('a bounded group refusal suggests the member role check only when that account can use it', async t => {
+  const s = await setup(t, () => Response.json({code: 'provider_forbidden', provider_reason: 'forbidden'}, {status: 403}));
+  const client = await s.register();
+  const refusal = async (grant) => JSON.parse((await (await s.rpc(grant.access_token, 'tools/call', {
+    name: 'whatsapp_list_community_members', arguments: {connection_id: 'a1', target_id: 'fixture'}
+  })).json()).result.content[0].text);
+  const withMembers = await refusal(await s.grant(client, alice, [s.pick('a1', 'whatsapp.community_members_read', 'whatsapp.members_read')]));
+  assert.match(withMembers.message, /^WhatsApp returned 403 for this group query\. .* linked_account_role with whatsapp_list_group_members on this same target\.$/);
+  const without = await refusal(await s.grant(client, alice, [s.pick('a1', 'whatsapp.community_members_read')]));
+  assert.equal(without.message, 'WhatsApp returned 403 for this group query. The response does not identify your role.');
+});
+
+test('WhatsApp calls tell the adapter which directory permissions the grant still holds', async t => {
+  const s = await setup(t);
+  const client = await s.register();
+  const call = async (grant, target) => (await (await s.rpc(grant.access_token, 'tools/call', {
+    name: 'whatsapp_list_community_members', arguments: {connection_id: 'a1', target_id: target}
+  })).json()).result;
+  const plain = await s.grant(client, alice, [s.pick('a1', 'whatsapp.community_members_read')]);
+  await call(plain, 'fixture');
+  assert.equal(s.calls.at(-1).targetCapabilities, 'whatsapp.community_members_read');
+  const directories = await s.grant(client, alice, [s.pick('a1', 'whatsapp.community_members_read', 'whatsapp.communities_read', 'whatsapp.contacts_read')]);
+  await call(directories, 'wdm.handle');
+  assert.equal(s.calls.at(-1).targetCapabilities, 'whatsapp.contacts_read whatsapp.communities_read whatsapp.community_members_read');
+  const before = s.calls.length;
+  assert.equal((await call(plain, 'wdm.handle')).isError, true);
+  assert.equal(s.calls.length, before);
+  // Member IDs need one of the member-list permissions; the adapter checks which.
+  const manage = async (grant) => (await (await s.rpc(grant.access_token, 'tools/call', {
+    name: 'whatsapp_manage_group', arguments: {connection_id: 'a1', target_id: 'fixture', member_id: 'wam.person', action: 'remove', idempotency_key: 'k'}
+  })).json()).result;
+  const noLists = await s.grant(client, alice, [s.pick('a1', 'whatsapp.groups_manage')]);
+  assert.equal((await manage(noLists)).isError, true);
+  assert.equal(s.calls.length, before);
+  const withBlocks = await s.grant(client, alice, [s.pick('a1', 'whatsapp.groups_manage', 'whatsapp.blocks_read')]);
+  await manage(withBlocks);
+  assert.equal(s.calls.length, before + 1);
+  assert.equal(s.calls.at(-1).targetCapabilities, 'whatsapp.blocks_read');
+});
+
+test('a bound rate limiter guards only anonymous OAuth endpoints, keyed by path and client IP', async t => {
+  const s = await setup(t);
+  const keys = [];
+  let allow = true;
+  s.env.HUB_RATE_LIMIT = { limit: async ({key}) => { keys.push(key); return {success: allow}; } };
+  const client = await s.register();
+  const grant = await s.grant(client, alice, [s.pick('a1', 'messaging.read')]);
+  assert.deepEqual([...new Set(keys)].sort(), ['/oauth/authorize/unknown', '/oauth/register/unknown', '/oauth/token/unknown']);
+  allow = false;
+  const blocked = await s.post('/oauth/register', {redirect_uris: [client.redirect_uris[0]]}, {'CF-Connecting-IP': '198.51.100.7'});
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get('retry-after'), '60');
+  assert.equal(keys.at(-1), '/oauth/register/198.51.100.7');
+  const before = keys.length;
+  const listed = await s.rpc(grant.access_token, 'tools/list');
+  assert.equal(listed.status, 200);
+  assert.equal(keys.length, before);
 });

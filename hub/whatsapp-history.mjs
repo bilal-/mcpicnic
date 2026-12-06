@@ -1,4 +1,4 @@
-import { failure, success } from './adapters.mjs';
+import { failure, success } from './results.mjs';
 
 // WhatsApp's provider cursors consist of base64url segments and never contain a colon.
 const phonePrefix = 'phone:';

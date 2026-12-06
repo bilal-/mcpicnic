@@ -1,5 +1,7 @@
 import { apps, assistants, discoveryTool, supportedOperations } from './catalog.mjs';
-import { connections, directoryAccess, execute, failure, matches, historicalItemReads, richReferenceReads, success } from './adapters.mjs';
+import { connections, execute, matches, historicalItemReads, richReferenceReads } from './adapters.mjs';
+import { failure, success } from './results.mjs';
+import { directoryAccess, handleRefused, targetCapabilities } from './whatsapp.mjs';
 import { empty, hash, json, now, query, readBody, validToken } from './common.mjs';
 
 import { listJoinedGroupThreads, phoneReads, readWithHistory } from './whatsapp-history.mjs';
@@ -171,17 +173,15 @@ async function toolRequest(call, req, env, grant, fetcher) {
     return rpcResult(call.id, failure('access_denied'));
   const effective = permissions.filter((id) => row.permissions.includes(id));
   const directory = directoryAccess(row.app_id, args.conversation_id, effective);
-  if (row.app_id === 'whatsapp' && [args.target_id, args.member_id, args.target_conversation_id].some((id) => {
-    if (typeof id !== 'string') return false;
-    const cap = { wdg: 'whatsapp.groups_read', wdc: 'whatsapp.contacts_read', wdm: 'whatsapp.communities_read' }[id.split('.')[0]];
-    return cap && !effective.includes(cap);
-  })) return rpcResult(call.id, failure('access_denied'));
+  if (row.app_id === 'whatsapp' && [args.target_id, args.member_id, args.target_conversation_id].some((id) => handleRefused(id, effective)))
+    return rpcResult(call.id, failure('access_denied'));
   if (directory.denied) return rpcResult(call.id, failure('access_denied'));
   const historyRef = historicalItemReads.has(params.name) &&
     ['messaging.read', 'whatsapp.message_items_read', 'whatsapp.history_read'].every(id => effective.includes(id));
   const access = {
     historyRef,
     directoryCapability: directory.capability,
+    targetCapabilities: row.app_id === 'whatsapp' ? targetCapabilities(effective) : [],
     contactRef: (params.name === 'whatsapp_request_history_items' || historyRef) && effective.includes('whatsapp.contacts_read'),
     messageRead: effective.includes('messaging.read'),
     richRead: effective.includes('messaging.read') && effective.includes('whatsapp.message_items_read')

@@ -227,12 +227,12 @@ func (d *whatsappDevice) executeObserved(ctx context.Context, grant, op string, 
 	if op == observedPins {
 		scope.chat = d.archive.threadID(jid.String())
 		if directJID(jid) {
-			alternate, err := d.knownAlternate(ctx, jid)
+			alternate, err := d.verifiedAlternate(ctx, jid)
 			if err != nil {
 				return nil, err
 			}
-			if !alternate.IsEmpty() {
-				scope.alternate = d.archive.threadID(alternate.String())
+			if !alternate.jid.IsEmpty() {
+				scope.alternate = d.archive.threadID(alternate.jid.String())
 				if scope.alternate < scope.chat {
 					scope.chat, scope.alternate = scope.alternate, scope.chat
 				}
@@ -248,31 +248,18 @@ func (d *whatsappDevice) currentChatSettings(ctx context.Context, jid types.JID)
 		return settingResult{}, unavailable
 	}
 	if !settings.Found && directJID(jid) {
-		alternate, err := d.knownAlternate(ctx, jid)
+		alternate, err := d.verifiedAlternate(ctx, jid)
 		if err != nil {
 			return settingResult{}, err
 		}
-		if !alternate.IsEmpty() {
-			settings, err = d.client.Store.ChatSettings.GetChatSettings(ctx, alternate)
+		if !alternate.jid.IsEmpty() {
+			settings, err = d.client.Store.ChatSettings.GetChatSettings(ctx, alternate.jid)
 			if err != nil {
 				return settingResult{}, unavailable
 			}
 		}
 	}
 	return cachedSettings(settings), nil
-}
-
-// Use only the linked device's verified PN/LID mapping. Sender-supplied labels,
-// participant IDs, and numbers embedded in content cannot identify an alias.
-func (d *whatsappDevice) knownAlternate(ctx context.Context, jid types.JID) (types.JID, error) {
-	alternate, err := d.directory.alternate(ctx, jid)
-	if err != nil {
-		return types.EmptyJID, unavailable
-	}
-	if !directJID(alternate) || alternate.Server == jid.Server {
-		return types.EmptyJID, nil
-	}
-	return alternate.ToNonAD(), nil
 }
 
 type featureChange struct {

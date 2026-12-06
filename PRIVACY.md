@@ -68,7 +68,7 @@ For a chat attachment download, the assistant needs message-read and media-downl
 
 Content access for Status and calls uses a separate ten-minute memory session. Status content can include the author, text, captions, and attachment references, subject to WhatsApp expiry. A call entry may identify the caller and the outcome. During pairing, the phone may send a temporary download reference for a dedicated Status sync. MCPicnic can hold that reference in memory for ten minutes. It fetches Status content only after an authorized Status read. A general phone snapshot request for Status or calls also requires phone-history permission. The provider may return unrelated fields in the protocol envelope. The feed selects only the requested section. A general pairing bundle can supply Status or call records only when the same grant has explicitly requested that feed’s historical snapshot. During an active Status session, the linked phone may also deliver an inline Status bundle. During an active call session, newly delivered call-log updates can populate the temporary list. Polling does not extend the original ten-minute session.
 
-A text or media Status that you publish is shared with the configured WhatsApp Status audience. Mutation retry records on encrypted storage contain keyed intent fingerprints and acknowledgments, including pending markers when dispatch is uncertain. They expire after 24 hours.
+A text or media Status that you publish is shared with the configured WhatsApp Status audience. Mutation retry records on encrypted storage contain keyed intent fingerprints and acknowledgments, including pending markers when dispatch is uncertain. They expire after 48 hours.
 
 ## Telemetry
 

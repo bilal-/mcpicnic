@@ -19,7 +19,7 @@ npx wrangler login
 npx wrangler d1 create my-mcp-hub
 ```
 
-In your private copy of `wrangler.jsonc`, keep the `AUTH` binding and set `database_id` to the ID Wrangler returned. Set the Worker name, `HUB_ORIGIN` to the public HTTPS Worker origin and `WHATSAPP_ADAPTER_ORIGIN` to the HTTPS adapter origin. If you choose a different D1 database name, update both the configuration and the migration command below. The build stages the owner and hub migrations in `dist-migrations/`. Origins have no trailing slash or path. The example uses a workers.dev hostname; a custom domain also works. Use a separate database and adapter state for each deployment. Keep both secrets out of this file.
+In your private copy of `wrangler.jsonc`, keep the `AUTH` binding and set `database_id` to the ID Wrangler returned. Set the Worker name, `HUB_ORIGIN` to the public HTTPS Worker origin and `WHATSAPP_ADAPTER_ORIGIN` to the HTTPS adapter origin. If you choose a different D1 database name, update both the configuration and the migration command below. The build stages the owner and hub migrations in `dist-migrations/`. Origins have no trailing slash or path. The example uses a workers.dev hostname; a custom domain also works. Use a separate database and adapter state for each deployment. Keep both secrets out of this file. Keep the `HUB_RATE_LIMIT` binding. It limits anonymous OAuth and operator sign-in requests to 30 a minute per client IP and endpoint. If another Worker in your account already uses namespace `1001`, choose a different integer.
 
 ```sh
 npx wrangler d1 migrations apply my-mcp-hub --remote

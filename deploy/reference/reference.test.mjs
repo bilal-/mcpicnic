@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 
@@ -66,7 +67,13 @@ test('operator pairs accounts and authorizes a revocable Claude connector', asyn
   );
   t.after(() => mf.dispose());
   const db = await mf.getD1Database('AUTH');
-  for (const name of ['migrations/0001_owner.sql', '../../hub/migrations/0003_hub.sql']) {
+  // Apply owner and hub migrations in the filename order D1 uses for dist-migrations/.
+  const migrations = [];
+  for (const dir of ['migrations', '../../hub/migrations'])
+    for (const name of await readdir(dir)) if (name.endsWith('.sql')) migrations.push(dir + '/' + name);
+  migrations.sort((a, b) => (basename(a) < basename(b) ? -1 : basename(a) > basename(b) ? 1 : 0));
+  assert.equal(new Set(migrations.map((m) => basename(m))).size, migrations.length, 'duplicate migration name');
+  for (const name of migrations) {
     for (const sql of (await readFile(name, 'utf8')).split(';').filter((s) => s.trim()))
       await db.prepare(sql).run();
   }
@@ -188,4 +195,57 @@ test('operator pairs accounts and authorizes a revocable Claude connector', asyn
   assert.equal((await rpc('tools/list')).status, 401);
   assert.equal((await call('/owner/sign-out', post({}, session))).status, 200);
   assert.equal((await call('/owner/session', { headers: { cookie: session } })).status, 401);
+});
+
+test('operator sign-in and OAuth registration are limited per client IP when HUB_RATE_LIMIT is bound', async (t) => {
+  const script = await build({
+    stdin: { contents: "export { default } from './worker.mjs';", resolveDir: process.cwd() },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+  });
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: true,
+      script: script.outputFiles[0].text,
+      compatibilityDate: '2026-10-08',
+      d1Databases: ['AUTH'],
+      ratelimits: { HUB_RATE_LIMIT: { namespace_id: '1001', simple: { limit: 2, period: 60 } } },
+      bindings: { HUB_ORIGIN: origin, OWNER_KEY: ownerKey },
+    }),
+  );
+  t.after(() => mf.dispose());
+  const signIn = (ip) =>
+    mf.dispatchFetch(origin + '/owner/sign-in', {
+      method: 'POST',
+      headers: { origin, 'CF-Connecting-IP': ip, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'invalid' }),
+    });
+  assert.deepEqual(
+    [(await signIn('192.0.2.1')).status, (await signIn('192.0.2.1')).status, (await signIn('192.0.2.1')).status],
+    [403, 403, 429],
+  );
+  assert.equal((await signIn('192.0.2.2')).status, 403);
+  const register = () =>
+    mf.dispatchFetch(origin + '/oauth/register', {
+      method: 'POST',
+      headers: { 'CF-Connecting-IP': '192.0.2.1', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+  assert.deepEqual([(await register()).status, (await register()).status, (await register()).status], [400, 400, 429]);
+});
+
+test('the build can run again and drops files removed from source', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { writeFile, access } = await import('node:fs/promises');
+  execFileSync(process.execPath, ['build.mjs']);
+  await writeFile('dist/removed-from-source.html', 'stale');
+  await writeFile('dist-migrations/9999_removed.sql', '-- stale');
+  execFileSync(process.execPath, ['build.mjs']);
+  execFileSync(process.execPath, ['build.mjs']);
+  await assert.rejects(access('dist/removed-from-source.html'));
+  await assert.rejects(access('dist-migrations/9999_removed.sql'));
+  await access('dist/qrcode.mjs');
 });
