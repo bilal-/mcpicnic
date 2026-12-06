@@ -104,34 +104,12 @@ func conflictingTargetPair(requested, verifiedAlternate, native, providerAlterna
 	return nativeMatches != providerMatches
 }
 
-// The device's own PN/LID pair is authoritative. For another contact,
-// a missing or stale reverse entry must not redirect a read into a different DM.
+// verifiedHistoryAlternate is the verified other address of a direct chat,
+// or empty. A missing or stale reverse entry never redirects a read into a
+// different DM.
 func (d *whatsappDevice) verifiedHistoryAlternate(ctx context.Context, chat types.JID) (types.JID, error) {
-	chat = chat.ToNonAD()
-	self := d.self.Load()
-	if self == nil || !directJID(chat) {
-		return types.EmptyJID, nil
-	}
-	if chat == self.jid {
-		return self.lid, nil
-	}
-	if chat == self.lid {
-		return self.jid, nil
-	}
-	if d.directory == nil {
-		return types.EmptyJID, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	other, err := d.knownAlternate(ctx, chat)
-	if err != nil || other.IsEmpty() || other == self.jid || other == self.lid {
-		return types.EmptyJID, err
-	}
-	back, err := d.knownAlternate(ctx, other)
-	if err != nil || back != chat {
-		return types.EmptyJID, err
-	}
-	return other, nil
+	r, err := d.verifiedAlternate(ctx, chat)
+	return r.jid, err
 }
 
 // A retry is useful only for another person's chat with a verified alternate.

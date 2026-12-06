@@ -262,19 +262,6 @@ func (d *whatsappDevice) currentChatSettings(ctx context.Context, jid types.JID)
 	return cachedSettings(settings), nil
 }
 
-// Use only the linked device's verified PN/LID mapping. Sender-supplied labels,
-// participant IDs, and numbers embedded in content cannot identify an alias.
-func (d *whatsappDevice) knownAlternate(ctx context.Context, jid types.JID) (types.JID, error) {
-	alternate, err := d.directory.alternate(ctx, jid)
-	if err != nil {
-		return types.EmptyJID, unavailable
-	}
-	if !directJID(alternate) || alternate.Server == jid.Server {
-		return types.EmptyJID, nil
-	}
-	return alternate.ToNonAD(), nil
-}
-
 type featureChange struct {
 	operation, chat, target, action string
 	indexedID                       string
