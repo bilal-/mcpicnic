@@ -40,7 +40,7 @@ func TestKnownChatDetailsAfterAccountTimeout(t *testing.T) {
 	// The wider cache already knows the other conversation. Its metadata is
 	// still outside the scope of this chat-specific reply.
 	s := d.historical.sessions["member"]
-	s.chats[d.archive.threadID(other.String())] = historicalChat{thread: thread{d.archive.threadID(other.String()), "Other"}}
+	s.chats[d.archive.threadID(other.String())] = historicalChat{thread: thread{ID: d.archive.threadID(other.String()), Label: "Other"}}
 	now = now.Add(historyResponseWindow + time.Second)
 	if got := page(); got.State != "timed_out" {
 		t.Fatal(got.State)

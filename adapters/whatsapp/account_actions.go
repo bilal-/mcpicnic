@@ -232,11 +232,7 @@ type accountEntry struct {
 // Directory IDs issued by the other tools and local account-action handles use
 // the same authenticated expiry envelope, scoped by account key, grant and type.
 func (a *archive) accountHandle(grant string, ref accountRef) (string, error) {
-	g, err := a.directoryCipher()
-	if err != nil {
-		return "", err
-	}
-	raw := binary.BigEndian.AppendUint64(nil, uint64(a.now().Add(time.Hour).Unix()))
+	raw := binary.BigEndian.AppendUint64(nil, uint64(a.handleExpiry(ref.kind).Unix()))
 	raw = append(raw, ref.jid.String()...)
 	if ref.kind == "wap." {
 		raw = append(raw, ':')
@@ -249,7 +245,7 @@ func (a *archive) accountHandle(grant string, ref accountRef) (string, error) {
 		raw = append(raw, ':')
 		raw = append(raw, ref.source...)
 	}
-	return ref.kind + base64.RawURLEncoding.EncodeToString(g.Seal(nil, nil, raw, []byte(a.mac("directory-aad", ref.kind, grant)))), nil
+	return a.sealHandle(ref.kind, grant, raw)
 }
 
 func (a *archive) decodeAccountRef(grant, id string) (accountRef, error) {
@@ -477,10 +473,15 @@ func (a *archive) onceAccountAction(ctx context.Context, grant, key, fp string, 
 	}
 	if providerErr != nil {
 		mapped := accountProviderError(providerErr)
-		switch mapped {
-		case providerForbidden, denied, invalid, missing:
-			result = mapped.Code
-		default:
+		// Compare by sentinel so a copy carrying a reason is still recognised.
+		settled := false
+		for _, e := range []*opError{providerForbidden, denied, invalid, missing} {
+			if errors.Is(mapped, e) {
+				result, settled = e.Code, true
+				break
+			}
+		}
+		if !settled {
 			return accountChangeResult{}, uncertain
 		}
 	} else {

@@ -174,7 +174,7 @@ func (d *whatsappDevice) ownerHistoryPage(ctx context.Context, includeText bool)
 			return nil, nil, err
 		}
 		if kind == "chat" {
-			chats = append(chats, historicalChat{thread: thread{id, row.Label}, jid: j, alternate: peer})
+			chats = append(chats, historicalChat{thread: thread{ID: id, Label: row.Label}, jid: j, alternate: peer})
 			continue
 		}
 		at := time.UnixMilli(ts).UTC()

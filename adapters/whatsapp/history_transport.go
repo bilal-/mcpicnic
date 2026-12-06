@@ -101,8 +101,11 @@ func (d *whatsappDevice) requestHistorySnapshot(ctx context.Context, grant, purp
 func (d *whatsappDevice) sendHistorySnapshot(ctx context.Context, grant, purpose string, msg *waE2E.Message, typ waE2E.HistorySyncType, accept func(*waHistorySync.HistorySync), failed, sending func()) error {
 	peer := d.historyPeer()
 	identity := d.self.Load()
-	if peer == nil || identity == nil || identity.jid.IsEmpty() || grant == "" || purpose == "" || accept == nil || failed == nil {
+	if grant == "" || purpose == "" || accept == nil || failed == nil {
 		return unavailable
+	}
+	if peer == nil || identity == nil || identity.jid.IsEmpty() {
+		return accountOffline
 	}
 	id := peer.GenerateMessageID()
 	h := &d.historical
@@ -125,7 +128,7 @@ func (d *whatsappDevice) sendHistorySnapshot(ctx context.Context, grant, purpose
 		session := h.sessions[grant]
 		if session == nil || !d.archive.now().Before(session.expires) {
 			h.mu.Unlock()
-			return unavailable
+			return historySessionEnded
 		}
 		wait = session.expires.Sub(d.archive.now())
 	} else if purpose == feedStatuses || purpose == feedCalls {
@@ -142,7 +145,7 @@ func (d *whatsappDevice) sendHistorySnapshot(ctx context.Context, grant, purpose
 	}
 	if len(h.flights) >= 16 {
 		h.mu.Unlock()
-		return unavailable
+		return historyBusy
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	f := &historyFlight{grant: grant, purpose: purpose, anchor: anchor, typ: typ, accept: accept, failed: failed, ctx: lifetime, cancel: cancel, seen: make(map[string]bool)}
@@ -163,7 +166,7 @@ func (d *whatsappDevice) sendHistorySnapshot(ctx context.Context, grant, purpose
 	_, err := peer.SendMessage(ctx, identity.jid.ToNonAD(), msg, whatsmeow.SendRequestExtra{ID: id, Peer: true, Timeout: 10 * time.Second})
 	if err != nil {
 		d.finishHistoryFlight(id, f)
-		return unavailable
+		return phoneRequestFailed
 	}
 	return nil
 }

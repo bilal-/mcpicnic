@@ -34,7 +34,7 @@ type accountReader interface {
 
 func (d *whatsappDevice) readAccount(ctx context.Context, grant, op string, in opInput, target accountRef) (any, error) {
 	if d.client == nil || !d.client.IsConnected() {
-		return nil, unavailable
+		return nil, accountOffline
 	}
 	return d.readAccountVia(ctx, d.client, grant, op, in, target)
 }
@@ -355,7 +355,7 @@ var accountTimers = map[string]time.Duration{"off": 0, "24h": 24 * time.Hour, "7
 
 func (d *whatsappDevice) changeAccount(ctx context.Context, grant, op string, in opInput, target, member accountRef) (accountChangeResult, error) {
 	if d.client == nil || !d.client.IsConnected() {
-		return accountChangeResult{}, &accountNotDispatched{unavailable}
+		return accountChangeResult{}, &accountNotDispatched{accountOffline}
 	}
 	return d.changeAccountVia(ctx, accountSDKWriter{d.client}, grant, op, in, target, member)
 }

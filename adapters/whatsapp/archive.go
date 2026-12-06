@@ -317,14 +317,14 @@ func (a *archive) threads(ctx context.Context, self, scope string, p position, l
 	page := threadPage{Threads: []thread{}, Coverage: "partial"}
 	selfID := a.threadID(self)
 	if p.ID == "" && self != "" {
-		page.Threads = append(page.Threads, thread{selfID, "Message yourself"})
+		page.Threads = append(page.Threads, thread{ID: selfID, Label: "Message yourself"})
 	}
 	// The sentinel "!" sorts before base64url IDs, so a page containing only
 	// the self thread continues at the first conversation.
 	if len(page.Threads) > 0 {
 		p.ID = "!"
 	}
-	rows, err := a.db.QueryContext(ctx, `SELECT thread,MAX(label) FROM messages
+	rows, err := a.db.QueryContext(ctx, `SELECT thread,MAX(label),MAX(jid) FROM messages
  WHERE ts>=? AND thread<>? AND thread>? GROUP BY thread ORDER BY thread LIMIT ?`, a.now().Add(-historyAge).UnixMilli(), selfID, p.ID, limit+1)
 	if err != nil {
 		return page, err
@@ -336,11 +336,14 @@ func (a *archive) threads(ctx context.Context, self, scope string, p position, l
 			break
 		}
 		var t thread
-		if err := rows.Scan(&t.ID, &t.Label); err != nil {
+		if err := rows.Scan(&t.ID, &t.Label, &t.jid); err != nil {
 			return page, err
 		}
 		if t.Label == "" {
 			t.Label = "Chat " + t.ID[:6]
+			if strings.HasSuffix(t.jid, "@"+types.GroupServer) {
+				t.Label = "Group " + t.ID[:6]
+			}
 		}
 		page.Threads = append(page.Threads, t)
 		p.ID = t.ID
@@ -380,7 +383,7 @@ func (a *archive) send(ctx context.Context, self, grant string, in opInput, read
 		return nil, missing
 	}
 	if !ready {
-		return nil, unavailable
+		return nil, accountOffline
 	}
 	// Resolve only this connection's opaque handle. Verify before reserving
 	// the send key so rejected or offline requests never imply a dispatch.

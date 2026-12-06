@@ -80,7 +80,7 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 	state := s.rich[requestKey]
 	if state != nil {
 		defer h.mu.Unlock()
-		return d.richHistoryResult(ctx, s, state, scope, in.historyWait)
+		return d.richHistoryResult(ctx, s, state, scope, time.Until(in.historyDeadline()))
 	}
 	if !in.AnchorAfter.IsZero() {
 		if in.MessageID == "" {
@@ -107,7 +107,7 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 	}
 	if len(s.rich) >= 16 {
 		h.mu.Unlock()
-		return nil, unavailable
+		return nil, historyBusy
 	}
 	state = &historyRichRequest{state: "pending", until: now.Add(historyResponseWindow), targeted: anchor != nil}
 	s.rich[requestKey] = state
@@ -137,7 +137,7 @@ func (d *whatsappDevice) executeHistoricalItems(ctx context.Context, grant strin
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return d.richHistoryResult(ctx, s, state, scope, in.historyWait)
+	return d.richHistoryResult(ctx, s, state, scope, time.Until(in.historyDeadline()))
 }
 
 // WhatsApp pages backward from a real message key. The closest eligible later
@@ -169,8 +169,11 @@ func (d *whatsappDevice) richHistoryResult(ctx context.Context, s *historySessio
 	deadline := time.Now().Add(wait)
 	for {
 		now := d.archive.now()
-		if ctx.Err() != nil || d.historical.sessions[scope.grant] != s || !now.Before(s.expires) {
+		if ctx.Err() != nil {
 			return nil, unavailable
+		}
+		if d.historical.sessions[scope.grant] != s || !now.Before(s.expires) {
+			return nil, historySessionEnded
 		}
 		if s.blockedChats[scope.chat] {
 			return nil, missing

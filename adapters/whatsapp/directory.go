@@ -209,10 +209,12 @@ func (d *whatsappDevice) directoryEntries(ctx context.Context, k dirKind, identi
 			}
 		}
 	} else {
+		gen := d.groupNames.generation()
 		all, err := d.directory.groups(ctx)
 		if err != nil {
 			return nil, err
 		}
+		d.groupNames.remember(all, d.archive.now(), gen)
 		for _, e := range all {
 			if e.community == (k.prefix == "wdm.") {
 				entries = append(entries, e)
@@ -270,7 +272,7 @@ func (d *whatsappDevice) listDirectory(ctx context.Context, k dirKind, grant str
 }
 func (a *archive) directoryCipher() (cipher.AEAD, error) {
 	// Derive a distinct key for authenticated encryption from the existing
-	// per-connection secret. Random nonces prevent correlating grants or pages.
+	// per-connection secret. sealHandle writes handles; this opens them.
 	key, err := base64.RawURLEncoding.DecodeString(a.mac("directory encryption v1"))
 	if err != nil {
 		return nil, err
@@ -281,15 +283,68 @@ func (a *archive) directoryCipher() (cipher.AEAD, error) {
 	}
 	return cipher.NewGCMWithRandomNonce(block)
 }
-func (a *archive) directoryHandle(grant string, k dirKind, j types.JID) (string, error) {
-	g, err := a.directoryCipher()
+
+// handleWindow is how long repeated listings return the same handle. A
+// deterministic handle expires at the end of its window plus one window, so it
+// lives 30-60 minutes.
+const handleWindow = 30 * time.Minute
+
+// randomHandle reports whether handles of this kind are sealed with a random
+// nonce. Member and post IDs stay random: a repeatable member ID would let an
+// assistant link one hidden participant across groups.
+func randomHandle(kind string) bool { return kind == "wam." || kind == "wap." }
+
+// handleExpiry returns when a new handle of this kind expires. Random handles
+// never repeat, so they keep a full hour from issue.
+func (a *archive) handleExpiry(kind string) time.Time {
+	if randomHandle(kind) {
+		return a.now().Add(time.Hour)
+	}
+	return a.now().Truncate(handleWindow).Add(2 * handleWindow)
+}
+
+// sealHandle encrypts a directory or account handle. Group, community,
+// contact and channel handles are deterministic: the
+// same target, kind and grant in the same window give the same handle, so an
+// assistant can tell that two tools returned the same group. The grant is
+// bound into both the nonce and the additional data, so handles from
+// different grants stay unrelated. The output keeps the nonce||ciphertext
+// layout that directoryCipher opens.
+func (a *archive) sealHandle(kind, grant string, raw []byte) (string, error) {
+	if randomHandle(kind) {
+		g, err := a.directoryCipher()
+		if err != nil {
+			return "", err
+		}
+		return kind + base64.RawURLEncoding.EncodeToString(g.Seal(nil, nil, raw, []byte(a.mac("directory-aad", kind, grant)))), nil
+	}
+	key, err := base64.RawURLEncoding.DecodeString(a.mac("directory encryption v1"))
 	if err != nil {
 		return "", err
 	}
-	b := binary.BigEndian.AppendUint64(nil, uint64(a.now().Add(time.Hour).Unix()))
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	g, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	aad := []byte(a.mac("directory-aad", kind, grant))
+	// A synthetic IV: distinct (aad, raw) pairs get distinct nonces, and an
+	// identical pair repeats the identical ciphertext, which reveals only
+	// that equality within one grant.
+	derived, err := base64.RawURLEncoding.DecodeString(a.mac("directory-nonce v1", string(aad), string(raw)))
+	if err != nil {
+		return "", err
+	}
+	nonce := derived[:g.NonceSize()]
+	return kind + base64.RawURLEncoding.EncodeToString(g.Seal(nonce[:len(nonce):len(nonce)], nonce, raw, aad)), nil
+}
+func (a *archive) directoryHandle(grant string, k dirKind, j types.JID) (string, error) {
+	b := binary.BigEndian.AppendUint64(nil, uint64(a.handleExpiry(k.prefix).Unix()))
 	b = append(b, j.String()...)
-	sealed := g.Seal(nil, nil, b, []byte(a.mac("directory-aad", k.prefix, grant)))
-	return k.prefix + base64.RawURLEncoding.EncodeToString(sealed), nil
+	return a.sealHandle(k.prefix, grant, b)
 }
 func (a *archive) resolveDirectory(grant string, in *opInput) error {
 	k, ok := handleDirectory(in.Conversation)

@@ -1,7 +1,7 @@
 import { hash, readBody, validConnection } from './common.mjs';
 import { apps } from './catalog.mjs';
-import { failure, knownError, success } from './results.mjs';
-import { presentWhatsapp, whatsappRefusal } from './whatsapp.mjs';
+import { adapterReason, failure, knownError, success } from './results.mjs';
+import { presentWhatsapp, whatsappRefusal, whatsappHint } from './whatsapp.mjs';
 
 export const historicalItemReads = new Set([
   'whatsapp_list_message_items', 'whatsapp_poll_results', 'whatsapp_download_media', 'get_message_receipt'
@@ -134,10 +134,11 @@ export function matches(value, schema) {
 }
 export async function execute(env, grant, row, name, args, fetcher, access) {
   const mutating = row.operations.get(name).tool.annotations?.readOnlyHint === false;
+  let response;
   try {
     const { connection_id, ...body } = args;
     const path = '/v1/connections/' + encodeURIComponent(row.connection_id) + '/operations/' + name;
-    const response = await providers[row.app_id].request(
+    response = await providers[row.app_id].request(
       env,
       grant.subject,
       path,
@@ -148,20 +149,29 @@ export async function execute(env, grant, row, name, args, fetcher, access) {
     );
     const value = JSON.parse(await readBody(response, 4 * 1024 * 1024, 'application/json'));
     if (!response.ok) {
-      const code = knownError(value?.code ?? '')
+      const recognized = typeof value?.code === 'string' && knownError(value.code);
+      const code = recognized
         ? value.code
         : mutating
           ? 'delivery_unknown'
           : 'temporarily_unavailable';
-      return (row.app_id === 'whatsapp' && whatsappRefusal(name, code, value, row)) || failure(code);
+      // A reason on a write could read as proof that nothing was sent, so only reads carry one.
+      // An unrecognized code cannot borrow a diagnosis for the fallback code.
+      const reason = !mutating && recognized ? adapterReason(value?.reason) : undefined;
+      return (row.app_id === 'whatsapp' && whatsappRefusal(name, code, value, row)) ||
+        failure(code, reason, row.app_id === 'whatsapp' ? whatsappHint(name, code, row) : '');
     }
     // Only the hub can attach a recent-index page after checking both permissions.
     if (row.app_id === 'whatsapp' && ['list_threads', 'whatsapp_list_history_chats'].includes(name) && value && Object.hasOwn(value, 'indexed_page'))
-      return failure('temporarily_unavailable');
+      return failure('temporarily_unavailable', 'invalid_adapter_response');
     if (!matches(value, apps[row.app_id].operations[name].tool.outputSchema))
-      return failure(mutating ? 'delivery_unknown' : 'temporarily_unavailable');
+      return mutating ? failure('delivery_unknown') : failure('temporarily_unavailable', 'invalid_adapter_response');
     return row.app_id === 'whatsapp' ? presentWhatsapp(name, value, args, row) : success(value);
-  } catch {
-    return failure(mutating ? 'delivery_unknown' : 'temporarily_unavailable');
+  } catch (error) {
+    if (mutating) return failure('delivery_unknown');
+    const reason = error?.name === 'TimeoutError' ? 'adapter_timeout'
+      // A proxy error page or an unreadable error body means the adapter itself did not answer.
+      : response?.ok ? 'invalid_adapter_response' : 'adapter_unreachable';
+    return failure('temporarily_unavailable', reason);
   }
 }

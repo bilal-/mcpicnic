@@ -217,7 +217,7 @@ func (d *whatsappDevice) historySessionLocked(grant string, now time.Time) (*his
 		d.expireHistoryLocked(grant, s)
 	}
 	if len(h.sessions) >= 4 {
-		return nil, false, unavailable
+		return nil, false, historyBusy
 	}
 	var nonce [12]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
@@ -374,7 +374,7 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 	if targeted && verifiedPair != "" && (s.conflictingHistoryPeer(originalChat, verifiedPair) || s.conflictingHistoryPeer(verifiedPair, originalChat)) {
 		d.expireHistoryLocked(grant, s)
 		h.mu.Unlock()
-		return nil, unavailable
+		return nil, historySessionEnded
 	}
 	if in.historyProbe == "" && !in.ChatOnly {
 		d.consumeOfferedHistoryLocked(grant, s)
@@ -471,7 +471,7 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 			if previous == nil && len(s.older) >= 16 {
 				defer h.mu.Unlock()
 				if op == "whatsapp_request_older_history" {
-					return nil, unavailable
+					return nil, historyBusy
 				}
 				// Prefetch is optional. Keep the ordinary read available and
 				// describe its existing account snapshot, if one was requested.
@@ -596,10 +596,13 @@ func (d *whatsappDevice) historyResponse(ctx context.Context, s *historySession,
 	h := &d.historical
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	deadline := time.Now().Add(in.historyWait)
+	deadline := in.historyDeadline()
 	for {
-		if ctx.Err() != nil || h.sessions[grant] != s || !d.archive.now().Before(s.expires) {
+		if ctx.Err() != nil {
 			return nil, unavailable
+		}
+		if h.sessions[grant] != s || !d.archive.now().Before(s.expires) {
+			return nil, historySessionEnded
 		}
 		if in.historyProbe != "" {
 			return probeChatHistory(s, in, d.archive.now()), nil
@@ -840,7 +843,7 @@ func (d *whatsappDevice) mergeHistoryResponse(s *historySession, blob *waHistory
 			s.aliases[altID] = id
 			chat.alternate = altID
 		}
-		chat.thread, chat.jid = thread{id, bounded(label, 192)}, jid
+		chat.thread, chat.jid = thread{ID: id, Label: bounded(label, 192)}, jid
 		s.chats[id] = chat
 		matchesMessage := func(raw string) bool {
 			return matchesSnapshotAddress(raw, c.GetID(), alt)

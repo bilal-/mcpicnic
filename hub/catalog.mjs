@@ -38,7 +38,7 @@ const descriptions = {
   ],
   whatsapp_list_groups: [
     'List joined WhatsApp groups',
-    'List joined groups by name, independently of the text index. For an ambiguous name, confirm the intended group. Each group ID is scoped to this account and grant and expires after one hour. Use it with read_thread or send_message only when separately authorized.'
+    'List joined groups by name, independently of the text index. For an ambiguous name, confirm the intended group. Each group ID is scoped to this account and grant, stays the same across group tools for up to half an hour, and expires within an hour. Use it with read_thread or send_message only when separately authorized.'
   ],
   whatsapp_list_communities: [
     'List WhatsApp communities',
@@ -46,7 +46,7 @@ const descriptions = {
   ],
   whatsapp_list_contacts: [
     'List WhatsApp contacts',
-    'Use exact_name to find a person in the linked device’s named contacts without listing unrelated names. A contact does not establish a previous conversation. Confirm ambiguous recipients. Each contact ID is scoped to this account and grant and expires after one hour. Use it with read_thread or send_message only when separately authorized.'
+    'Use exact_name to find a person in the linked device’s named contacts without listing unrelated names. A contact does not establish a previous conversation. Confirm ambiguous recipients. Each contact ID is scoped to this account and grant, stays the same for up to half an hour, and expires within an hour. Use it with read_thread or send_message only when separately authorized.'
   ],
   get_message_receipt: [
     'Check a WhatsApp message receipt',
