@@ -104,3 +104,61 @@ func TestChatSettingsIgnoreOneWayAlternate(t *testing.T) {
 		t.Fatalf("one-way alternate settings returned: %+v %v", res, err)
 	}
 }
+
+type reverseFailureDirectory struct{ mappedDirectory }
+
+func (f reverseFailureDirectory) alternate(ctx context.Context, j types.JID) (types.JID, error) {
+	if j.Server == types.HiddenUserServer {
+		return types.EmptyJID, errors.New("reverse lookup unavailable")
+	}
+	return f.mappedDirectory.alternate(ctx, j)
+}
+
+func TestVerifiedAlternateEdgeCases(t *testing.T) {
+	d, dir := directoryFixture(t)
+	ownPN := d.self.Load().jid
+	ownLID := types.NewJID("4242", types.HiddenUserServer)
+	d.directory = mappedDirectory{fixtureDirectory: dir, pairs: map[types.JID]types.JID{ownPN: ownLID, ownLID: ownPN, dir.pn: dir.lid, dir.lid: dir.pn}}
+	// Before the session reports its own LID, the store's two-way pair is used.
+	if got, err := d.verifiedAlternate(t.Context(), ownPN); err != nil || got != (alternateCheck{jid: ownLID}) {
+		t.Fatalf("own PN with unknown session LID: %+v %v", got, err)
+	}
+	d.directory = reverseFailureDirectory{d.directory.(mappedDirectory)}
+	if got, err := d.verifiedAlternate(t.Context(), dir.pn); err != unavailable || got != (alternateCheck{}) {
+		t.Fatalf("reverse lookup failure: %+v %v", got, err)
+	}
+	d.directory = nil
+	if got, err := d.verifiedAlternate(t.Context(), dir.pn); err != nil || got != (alternateCheck{}) {
+		t.Fatalf("no directory: %+v %v", got, err)
+	}
+}
+
+func TestContactAliasesMergeOnlyVerifiedPairs(t *testing.T) {
+	pn, lid := types.NewJID("100", types.DefaultUserServer), types.NewJID("900", types.HiddenUserServer)
+	stalePN, otherPN, otherLID := types.NewJID("200", types.DefaultUserServer), types.NewJID("300", types.DefaultUserServer), types.NewJID("800", types.HiddenUserServer)
+	contacts := map[types.JID]types.ContactInfo{
+		pn: {}, lid: {FullName: "Ada"},
+		stalePN: {}, otherLID: {FullName: "Grace"}, otherPN: {FullName: "Grace PN"},
+	}
+	// stalePN still points at otherLID, which now belongs to otherPN.
+	forward := map[types.JID]types.JID{pn: lid, stalePN: otherLID, otherPN: otherLID}
+	reverse := map[types.JID]types.JID{lid: pn, otherLID: otherPN}
+	err := mergeContactAliases(t.Context(), contacts, forward, func(_ context.Context, j types.JID) (types.JID, error) { return reverse[j], nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := contacts[lid]; ok || contacts[pn].FullName != "Ada" {
+		t.Fatalf("verified pair not merged: %+v", contacts)
+	}
+	if contacts[stalePN].FullName != "" {
+		t.Fatalf("stale PN took another person's name: %+v", contacts[stalePN])
+	}
+	if _, ok := contacts[otherLID]; ok || contacts[otherPN].FullName != "Grace PN" {
+		t.Fatalf("second verified pair: %+v", contacts)
+	}
+	if err := mergeContactAliases(t.Context(), map[types.JID]types.ContactInfo{pn: {}, lid: {}}, map[types.JID]types.JID{pn: lid}, func(context.Context, types.JID) (types.JID, error) {
+		return types.EmptyJID, errors.New("store unavailable")
+	}); err == nil {
+		t.Fatal("lookup error swallowed")
+	}
+}

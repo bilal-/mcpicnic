@@ -31,11 +31,15 @@ func (d *whatsappDevice) verifiedAlternate(ctx context.Context, chat types.JID) 
 	if self == nil || !directJID(chat) {
 		return alternateCheck{}, nil
 	}
-	if chat == self.jid {
-		return alternateCheck{jid: self.lid}, nil
-	}
-	if chat == self.lid {
-		return alternateCheck{jid: self.jid}, nil
+	// Until the session reports its own LID, the device's own phone number is
+	// verified through the local store like any other address.
+	if !self.lid.IsEmpty() {
+		if chat == self.jid {
+			return alternateCheck{jid: self.lid}, nil
+		}
+		if chat == self.lid {
+			return alternateCheck{jid: self.jid}, nil
+		}
 	}
 	if d.directory == nil {
 		return alternateCheck{}, nil
