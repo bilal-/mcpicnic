@@ -76,3 +76,40 @@ func TestTargetCapabilitiesHeader(t *testing.T) {
 		}
 	}
 }
+
+// A member ID from a member, community, join-request or blocked list carries
+// the permission of the list that issued it, and works only while the grant
+// still holds that permission.
+func TestMemberHandlesRequireTheirIssuingPermission(t *testing.T) {
+	d, dir := directoryFixture(t)
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	groupHandle, err := d.archive.accountHandle("g", accountRef{jid: group, kind: "wdg."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.archive.accountHandle("g", accountRef{jid: dir.pn, kind: "wam."}); err == nil {
+		t.Fatal("member handle issued without a source permission")
+	}
+	member, err := d.archive.accountHandle("g", accountRef{jid: dir.pn, kind: "wam.", source: "whatsapp.members_read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := d.archive.decodeAccountRef("g", member)
+	if err != nil || ref.source != "whatsapp.members_read" || ref.jid != dir.pn {
+		t.Fatalf("decode: %+v %v", ref, err)
+	}
+	in := opInput{accountActionInput: accountActionInput{TargetID: groupHandle, MemberID: member, Action: "remove"}, Key: "k"}
+	for _, caps := range [][]string{{"whatsapp.groups_read"}, {"whatsapp.groups_read", "whatsapp.contacts_read", "whatsapp.blocks_read"}} {
+		in.targetCaps = caps
+		if _, err := d.execute(t.Context(), "g", "whatsapp_manage_group", in); err != denied {
+			t.Fatalf("caps %v: want denied, got %v", caps, err)
+		}
+	}
+	in.targetCaps = []string{"whatsapp.groups_read", "whatsapp.members_read"}
+	if _, err := d.execute(t.Context(), "g", "whatsapp_manage_group", in); err == denied {
+		t.Fatal("refused with the issuing permission")
+	}
+	if caps, err := parseTargetCapabilities([]string{"whatsapp.blocks_read whatsapp.join_requests_read"}); err != nil || len(caps) != 2 {
+		t.Fatalf("member source permissions dropped from header: %v %v", caps, err)
+	}
+}

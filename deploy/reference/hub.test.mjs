@@ -1355,13 +1355,24 @@ test('WhatsApp calls tell the adapter which directory permissions the grant stil
   })).json()).result;
   const plain = await s.grant(client, alice, [s.pick('a1', 'whatsapp.community_members_read')]);
   await call(plain, 'fixture');
-  assert.equal(s.calls.at(-1).targetCapabilities, null);
+  assert.equal(s.calls.at(-1).targetCapabilities, 'whatsapp.community_members_read');
   const directories = await s.grant(client, alice, [s.pick('a1', 'whatsapp.community_members_read', 'whatsapp.communities_read', 'whatsapp.contacts_read')]);
   await call(directories, 'wdm.handle');
-  assert.equal(s.calls.at(-1).targetCapabilities, 'whatsapp.contacts_read whatsapp.communities_read');
+  assert.equal(s.calls.at(-1).targetCapabilities, 'whatsapp.contacts_read whatsapp.communities_read whatsapp.community_members_read');
   const before = s.calls.length;
   assert.equal((await call(plain, 'wdm.handle')).isError, true);
   assert.equal(s.calls.length, before);
+  // Member IDs need one of the member-list permissions; the adapter checks which.
+  const manage = async (grant) => (await (await s.rpc(grant.access_token, 'tools/call', {
+    name: 'whatsapp_manage_group', arguments: {connection_id: 'a1', target_id: 'fixture', member_id: 'wam.person', action: 'remove', idempotency_key: 'k'}
+  })).json()).result;
+  const noLists = await s.grant(client, alice, [s.pick('a1', 'whatsapp.groups_manage')]);
+  assert.equal((await manage(noLists)).isError, true);
+  assert.equal(s.calls.length, before);
+  const withBlocks = await s.grant(client, alice, [s.pick('a1', 'whatsapp.groups_manage', 'whatsapp.blocks_read')]);
+  await manage(withBlocks);
+  assert.equal(s.calls.length, before + 1);
+  assert.equal(s.calls.at(-1).targetCapabilities, 'whatsapp.blocks_read');
 });
 
 test('a bound rate limiter guards only anonymous OAuth endpoints, keyed by path and client IP', async t => {

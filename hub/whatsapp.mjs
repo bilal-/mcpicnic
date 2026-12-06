@@ -22,10 +22,21 @@ const handleCapabilities = { wdg: 'whatsapp.groups_read', wdc: 'whatsapp.contact
 // Community parents cannot be message or thread destinations.
 const destinations = new Set(['wdg', 'wdc']);
 export const handleCapability = (id) => handleCapabilities[id.split('.')[0]];
-// The directory permissions this grant still holds. The adapter checks them
-// again for handles passed as an account action's target or member.
+// Member IDs (wam.) come from these lists. The adapter seals the issuing
+// list's permission into each ID and requires the grant to still hold it.
+const memberSources = ['whatsapp.members_read', 'whatsapp.community_members_read', 'whatsapp.join_requests_read', 'whatsapp.blocks_read'];
+// The directory and member-list permissions this grant still holds. The
+// adapter checks them again for IDs passed as an account action's target or member.
 export const targetCapabilities = (permissions) =>
-  [...new Set(Object.values(handleCapabilities))].filter((id) => permissions.includes(id));
+  [...new Set(Object.values(handleCapabilities)), ...memberSources].filter((id) => permissions.includes(id));
+// Refuse a directory or member ID early when the grant holds no permission that
+// could unlock it. The adapter makes the exact check for member IDs.
+export function handleRefused(id, permissions) {
+  if (typeof id !== 'string') return false;
+  if (id.startsWith('wam.')) return !memberSources.some((p) => permissions.includes(p));
+  const cap = handleCapability(id);
+  return Boolean(cap) && !permissions.includes(cap);
+}
 export function directoryAccess(appId, conversationId, permissions) {
   if (appId !== 'whatsapp' || typeof conversationId !== 'string' || !conversationId.includes('.')) return {};
   const namespace = conversationId.split('.', 1)[0];

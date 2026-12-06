@@ -65,7 +65,7 @@ func (d *whatsappDevice) readAccountVia(ctx context.Context, c accountReader, gr
 				continue
 			}
 			seen[j] = true
-			entries = append(entries, accountEntry{key: j.String(), ref: accountRef{kind: "wam.", jid: j}, label: d.contactName(timed, j, "Member", grant)})
+			entries = append(entries, accountEntry{key: j.String(), ref: accountRef{kind: "wam.", jid: j, source: memberSources[op]}, label: d.contactName(timed, j, "Member", grant)})
 		}
 	case "whatsapp_list_community_groups":
 		groups, err := c.GetSubGroups(timed, target.jid)
@@ -101,7 +101,7 @@ func (d *whatsappDevice) readAccountVia(ctx context.Context, c accountReader, gr
 			if !directJID(j) {
 				continue
 			}
-			entries = append(entries, accountEntry{key: j.String(), label: d.contactName(timed, j, "Applicant", grant), at: r.RequestedAt, ref: accountRef{kind: "wam.", jid: j}})
+			entries = append(entries, accountEntry{key: j.String(), label: d.contactName(timed, j, "Applicant", grant), at: r.RequestedAt, ref: accountRef{kind: "wam.", jid: j, source: memberSources[op]}})
 		}
 	case "whatsapp_list_group_members":
 		group, err := c.GetGroupInfo(timed, target.jid)
@@ -136,7 +136,7 @@ func (d *whatsappDevice) readAccountVia(ctx context.Context, c accountReader, gr
 			if label == "" {
 				label = d.contactName(timed, j, "Member", grant)
 			}
-			entries = append(entries, accountEntry{ref: accountRef{jid: j, kind: "wam."}, key: j.String(), label: label, detail: role})
+			entries = append(entries, accountEntry{ref: accountRef{jid: j, kind: "wam.", source: memberSources[op]}, key: j.String(), label: label, detail: role})
 		}
 	case "whatsapp_list_channels":
 		channels, err := c.GetSubscribedNewsletters(timed)
@@ -188,7 +188,7 @@ func (d *whatsappDevice) readAccountVia(ctx context.Context, c accountReader, gr
 			if !directJID(j) {
 				continue
 			}
-			entries = append(entries, accountEntry{key: j.String(), ref: accountRef{jid: j, kind: "wam."}, label: d.contactName(timed, j, "Blocked contact", grant)})
+			entries = append(entries, accountEntry{key: j.String(), ref: accountRef{jid: j, kind: "wam.", source: memberSources[op]}, label: d.contactName(timed, j, "Blocked contact", grant)})
 		}
 	case "whatsapp_get_presence":
 		if in.Cursor != "" {

@@ -49,7 +49,7 @@ func parseTargetCapabilities(values []string) ([]string, error) {
 		return nil, denied
 	}
 	return slices.DeleteFunc(caps, func(c string) bool {
-		return !slices.ContainsFunc(directoryKinds, func(k dirKind) bool { return k.cap == c })
+		return !memberSource(c) && !slices.ContainsFunc(directoryKinds, func(k dirKind) bool { return k.cap == c })
 	}), nil
 }
 
