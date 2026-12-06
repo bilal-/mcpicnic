@@ -26,7 +26,7 @@ For paginated reads, exercise empty, partial and multi-page results with synthet
 
 ## Running the checks
 
-From the repository root, use `uv`, npm with Node.js 22 or later, and the Go version declared in the [adapter module](adapters/whatsapp/go.mod). The SQLite adapter tests require CGO and a C compiler.
+From the repository root, use `uv`, npm with Node.js 22 or later, and the Go version declared in the [adapter module](adapters/whatsapp/go.mod). The SQLite adapter tests require CGO and a C compiler. The [CI workflow](.github/workflows/ci.yml) runs the same checks, plus `gofmt`, on every pull request.
 
 ```sh
 uv run contracts/check.py
