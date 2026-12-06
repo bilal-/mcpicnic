@@ -61,6 +61,8 @@ func TestMediaDownloadReasons(t *testing.T) {
 		want string
 	}{
 		{"expired", fail(whatsmeow.ErrMediaDownloadFailedWith410), 3, "not_found/media_expired"},
+		{"integrity", fail(whatsmeow.ErrInvalidMediaHMAC), 3, "not_found/media_unavailable"},
+		{"refused", fail(whatsmeow.ErrMediaDownloadFailedWith403), 3, "not_found/media_unavailable"},
 		{"transient twice", fail(errors.New("reset")), 3, "temporarily_unavailable/media_download_failed"},
 		{"size mismatch", write("PDFX"), 3, "temporarily_unavailable/media_size_mismatch"},
 		{"declared too large", write("x"), attachmentLimit + 1, "unsupported/attachment_too_large"},

@@ -442,3 +442,25 @@ func (a *archive) send(ctx context.Context, self, grant string, in opInput, read
 	}
 	return sent{"accepted", opaque}, nil
 }
+
+// threadLabel returns the newest real name the recent index holds for a chat,
+// or "" when the index is inactive or has none.
+func (a *archive) threadLabel(ctx context.Context, thread string) string {
+	if !a.active.Load() || thread == "" {
+		return ""
+	}
+	short := thread[:min(6, len(thread))]
+	var label string
+	if err := a.db.QueryRowContext(ctx, `SELECT label FROM messages WHERE thread=? AND ts>=? AND label NOT IN ('',?,?)
+ ORDER BY ts DESC,id DESC LIMIT 1`, thread, a.now().Add(-historyAge).UnixMilli(), "Chat "+short, "Group "+short).Scan(&label); err != nil {
+		return ""
+	}
+	return label
+}
+
+// placeholderLabel reports whether label is the stored stand-in for a chat
+// with no known name.
+func placeholderLabel(label, thread string) bool {
+	short := thread[:min(6, len(thread))]
+	return label == "" || label == "Chat "+short || label == "Group "+short
+}

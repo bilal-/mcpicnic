@@ -1413,7 +1413,7 @@ test('read failures carry a known content-free reason and drop unknown ones', as
   // A reason that does not belong to the code, or is unknown, is dropped.
   reply = () => Response.json({code: 'not_found', reason: 'account_offline', message: 'x'}, {status: 404});
   detail = await call('whatsapp_download_media', media);
-  assert.deepEqual(detail, {code: 'not_found', message: 'The requested item is unavailable.'});
+  assert.deepEqual(detail, {code: 'not_found', message: 'The requested item is unavailable. If the message is older than the current item watch, use whatsapp_request_history_items for this chat, then list its items again.'});
   reply = () => Response.json({code: 'temporarily_unavailable', reason: 'private text', message: 'x'}, {status: 503});
   assert.equal((await call('whatsapp_download_media', media)).reason, undefined);
   // The hub's own failures.
@@ -1496,4 +1496,43 @@ test('a read result is withheld when its own permission is revoked in flight', a
   assert.equal((await list()).structuredContent.threads[0].label, 'Ada');
   revoke = true;
   assert.equal(JSON.parse((await list()).content[0].text).code, 'access_denied');
+});
+
+test('a missing rich item points to the history request only when it can help', async t => {
+  let reply;
+  const s = await setup(t, () => reply());
+  const full = await s.grant(await s.register(), alice, [s.pick('a1', ...apps.whatsapp.capabilities.map(cap => cap.id))]);
+  const narrow = await s.grant(await s.register(), alice, [s.pick('a1', 'messaging.read', 'whatsapp.message_items_read', 'whatsapp.media_read')]);
+  const call = async (grant, name) => JSON.parse((await (await s.rpc(grant.access_token, 'tools/call', {name, arguments: {connection_id: 'a1', conversation_id: 'chat', message_id: 'm1'}})).json()).result.content[0].text);
+  reply = () => Response.json({code: 'not_found', message: 'x'}, {status: 404});
+  assert.match((await call(full, 'whatsapp_download_media')).message, /use whatsapp_request_history_items for this chat/);
+  assert.match((await call(full, 'whatsapp_poll_results')).message, /use whatsapp_request_history_items for this chat/);
+  assert.equal((await call(narrow, 'whatsapp_download_media')).message, 'The requested item is unavailable.');
+  // An expired file is not fixed by requesting history.
+  reply = () => Response.json({code: 'not_found', reason: 'media_expired', message: 'x'}, {status: 404});
+  assert.doesNotMatch((await call(full, 'whatsapp_download_media')).message, /whatsapp_request_history_items/);
+});
+
+test('an unobserved details target gets a hub note, and the adapter cannot supply one', async t => {
+  let observed;
+  const s = await setup(t, () => Response.json({history_coverage: 'partial', sync_state: 'received', target_observed: observed, chats: [], messages: [], observation_note: 'from adapter'}));
+  const permissions = [...new Set([...apps.whatsapp.operations.whatsapp_history_details.required, 'messaging.read'])];
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...permissions)]);
+  const call = async args => (await (await s.rpc(grant.access_token, 'tools/call', {name: 'whatsapp_history_details', arguments: {connection_id: 'a1', conversation_id: 'chat', ...args}})).json()).result.structuredContent;
+  observed = false;
+  assert.match((await call({message_id: 'm1'})).observation_note, /^No matching message appeared/);
+  assert.match((await call({})).observation_note, /^No metadata for this chat/);
+  observed = true;
+  assert.equal((await call({message_id: 'm1'})).observation_note, undefined);
+});
+
+test('a details reply under the chat’s other address explains the different IDs', async t => {
+  const s = await setup(t, () => Response.json({history_coverage: 'partial', sync_state: 'received', target_observed: true, chats: [{conversation_id: 'other', label: 'Ada'}], messages: []}));
+  const permissions = [...new Set([...apps.whatsapp.operations.whatsapp_history_details.required, 'messaging.read', 'whatsapp.contacts_read'])];
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...permissions)]);
+  const call = async conversation_id => (await (await s.rpc(grant.access_token, 'tools/call', {name: 'whatsapp_history_details', arguments: {connection_id: 'a1', conversation_id}})).json()).result.structuredContent;
+  assert.match((await call('chat')).observation_note, /reported this chat under its other address/);
+  assert.equal((await call('other')).observation_note, undefined);
+  // A directory ID is always answered with chat IDs; that is not another address.
+  assert.equal((await call('wdc.sealed')).observation_note, undefined);
 });

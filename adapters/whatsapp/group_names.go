@@ -14,10 +14,14 @@ import (
 // show a group's real name. The index on disk keeps its placeholder label;
 // subjects are never written to disk.
 type groupNames struct {
-	mu         sync.Mutex
-	names      map[string]string
-	fetched    time.Time
-	refreshing bool
+	mu      sync.Mutex
+	names   map[string]string
+	fetched time.Time
+	// inflight is closed when the current refresh finishes; nil when none runs.
+	// stop cancels it, and work lets shutdown wait until it has returned.
+	inflight chan struct{}
+	stop     context.CancelFunc
+	work     sync.WaitGroup
 	// gen numbers live changes. touched records the change number of each
 	// group changed since the installed listing, so a listing fetched before a
 	// rename or leave keeps the newer state for that group only. installed is
@@ -113,6 +117,12 @@ func (g *groupNames) clear() {
 	g.gen++
 	g.installed = g.gen
 	g.names, g.fetched, g.touched = nil, time.Time{}, nil
+	// A pending fetch belongs to the old session; later lists start their own.
+	if g.stop != nil {
+		g.stop()
+		g.stop = nil
+	}
+	g.inflight = nil
 	if g.expiry != nil {
 		g.expiry.Stop()
 		g.expiry = nil
@@ -120,30 +130,52 @@ func (g *groupNames) clear() {
 }
 
 // refreshGroupSubjects fetches subjects when the cache is stale. Only one
-// refresh runs at a time; a failed refresh keeps the placeholders and is
-// retried on a later call.
+// refresh runs at a time; a concurrent list waits for it rather than showing
+// placeholders. A failed refresh keeps the placeholders and is retried on a
+// later call.
 func (d *whatsappDevice) refreshGroupSubjects(ctx context.Context) {
 	g := &d.groupNames
 	now := d.archive.now()
 	g.mu.Lock()
 	fresh := !g.fetched.IsZero() && now.Sub(g.fetched) < groupNamesTTL
-	if fresh || g.refreshing || d.directory == nil {
+	if fresh || d.directory == nil {
 		g.mu.Unlock()
 		return
 	}
-	g.refreshing = true
-	gen := g.gen
-	g.mu.Unlock()
-	timed, cancel := context.WithTimeout(ctx, groupNamesTimeout)
-	entries, err := d.directory.groups(timed)
-	cancel()
-	// remember keeps any live change made during the fetch.
-	if err == nil {
-		g.remember(entries, d.archive.now(), gen)
+	wait := g.inflight
+	if wait == nil {
+		done := make(chan struct{})
+		// The fetch serves every waiting list, so it runs on its own bounded
+		// context and each caller can stop waiting on its own. Logout and
+		// shutdown cancel it through stop.
+		timed, cancel := context.WithTimeout(context.WithoutCancel(ctx), groupNamesTimeout)
+		g.inflight, g.stop, wait = done, cancel, done
+		gen, dir := g.gen, d.directory
+		g.work.Add(1)
+		go func() {
+			defer g.work.Done()
+			entries, err := dir.groups(timed)
+			cancel()
+			// remember keeps any live change made during the fetch.
+			if err == nil {
+				g.remember(entries, d.archive.now(), gen)
+			}
+			g.mu.Lock()
+			if g.inflight == done {
+				g.inflight, g.stop = nil, nil
+			}
+			g.mu.Unlock()
+			close(done)
+		}()
 	}
-	g.mu.Lock()
-	g.refreshing = false
 	g.mu.Unlock()
+	timer := time.NewTimer(groupNamesTimeout)
+	defer timer.Stop()
+	select {
+	case <-wait:
+	case <-timer.C:
+	case <-ctx.Done():
+	}
 }
 
 // labelGroupThreads swaps the stored "Group xxxxxx" placeholder for the

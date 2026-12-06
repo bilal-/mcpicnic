@@ -504,6 +504,10 @@
         },
         "target_observed": {
           "type": "boolean"
+        },
+        "observation_note": {
+          "type": "string",
+          "description": "Added by the hub when the phone's reply did not include the requested target, or reported the chat under different IDs."
         }
       },
       "required": [

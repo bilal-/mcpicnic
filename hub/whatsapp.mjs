@@ -72,7 +72,13 @@ const feedLists = new Map([
 ]);
 
 // A wrong_item_kind error points to the list that shows item kinds, when this account can use it.
-export function whatsappHint(name, code, row) {
+// A not_found from a rich-item read usually means the message is outside the
+// current watch, so it points to the history request when this account has it.
+export function whatsappHint(name, code, row, reason) {
+  if (code === 'not_found' && !reason && ['whatsapp_download_media', 'whatsapp_poll_results'].includes(name))
+    return row.operations.has('whatsapp_request_history_items')
+      ? ' If the message is older than the current item watch, use whatsapp_request_history_items for this chat, then list its items again.'
+      : '';
   if (code !== 'wrong_item_kind') return '';
   const list = name === 'whatsapp_download_status_media' ? 'whatsapp_list_statuses' : 'whatsapp_list_message_items';
   return row.operations.has(list) ? ' Use ' + list + ' on this account to find an item of the right kind.' : '';
@@ -143,6 +149,21 @@ export function presentWhatsapp(name, value, args, row) {
         : 'Retrieving earlier rich items also requires phone history access for this account.');
       return success({ ...value, observation_note: note.join(' ') });
     }
+  }
+  if (name === 'whatsapp_history_details') {
+    // Only the hub writes this note.
+    const { observation_note, ...rest } = value;
+    const notes = [];
+    if (rest.target_observed === false)
+      notes.push(args.message_id
+        ? 'No matching message appeared in the available phone metadata. Its receipts, reactions, star and pin remain unknown; this does not show that none exist.'
+        : 'No metadata for this chat appeared in the available phone reply. Its settings and message details remain unknown.');
+    // The phone can key a direct chat by its other WhatsApp address. A directory
+    // ID (wdg., wdc.) is always answered with chat IDs, so only chat IDs compare.
+    if (args.conversation_id && !args.conversation_id.includes('.') &&
+        [...rest.chats, ...rest.messages].some(item => item.conversation_id !== args.conversation_id))
+      notes.push('WhatsApp reported this chat under its other address, so the conversation and message IDs here differ from the ones requested. They refer to the same chat and messages, and both forms work with the history tools.');
+    return success(notes.length ? { ...rest, observation_note: notes.join(' ') } : rest);
   }
   const listTool = feedLists.get(name);
   if (listTool) {

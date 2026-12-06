@@ -177,6 +177,7 @@ func (d *whatsappDevice) Close() {
 	d.feed.clear()
 	d.resetObserved()
 	d.groupNames.clear()
+	d.groupNames.work.Wait() // a cancelled subject fetch returns before the socket closes
 	d.client.Disconnect()
 	d.stopMaintenance()
 	<-d.maintenanceDone

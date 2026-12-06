@@ -335,7 +335,8 @@ func downloadActionMediaTo(ctx context.Context, client actionMediaDownloader, m 
 			return nil, mediaSizeMismatch
 		case errors.Is(err, whatsmeow.ErrInvalidMediaHMAC), errors.Is(err, whatsmeow.ErrInvalidMediaEncSHA256),
 			errors.Is(err, whatsmeow.ErrInvalidMediaSHA256), errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith403):
-			return nil, mediaDownloadFailed
+			// WhatsApp served the file, but not a usable copy of it.
+			return nil, mediaUnavailable
 		}
 		// A transient failure is retried only with enough time left.
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < mediaRetryMin {
