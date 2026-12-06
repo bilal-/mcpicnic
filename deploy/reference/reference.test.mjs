@@ -240,6 +240,7 @@ test('operator sign-in and OAuth registration are limited per client IP when HUB
 test('the build can run again and drops files removed from source', async () => {
   const { execFileSync } = await import('node:child_process');
   const { writeFile, access } = await import('node:fs/promises');
+  execFileSync(process.execPath, ['build.mjs']);
   await writeFile('dist/removed-from-source.html', 'stale');
   await writeFile('dist-migrations/9999_removed.sql', '-- stale');
   execFileSync(process.execPath, ['build.mjs']);
