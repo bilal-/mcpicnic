@@ -38,6 +38,8 @@ func operationDirectory(op string) (dirKind, bool) {
 
 // parseTargetCapabilities reads the hub's single, space-separated list of
 // directory permissions that unlock handles in account action arguments.
+// Names this adapter does not know unlock nothing and are dropped, so a newer
+// hub cannot break unrelated calls.
 func parseTargetCapabilities(values []string) ([]string, error) {
 	if len(values) == 0 {
 		return nil, nil
@@ -46,12 +48,9 @@ func parseTargetCapabilities(values []string) ([]string, error) {
 	if len(values) != 1 || len(caps) == 0 {
 		return nil, denied
 	}
-	for _, c := range caps {
-		if !slices.ContainsFunc(directoryKinds, func(k dirKind) bool { return k.cap == c }) {
-			return nil, denied
-		}
-	}
-	return caps, nil
+	return slices.DeleteFunc(caps, func(c string) bool {
+		return !slices.ContainsFunc(directoryKinds, func(k dirKind) bool { return k.cap == c })
+	}), nil
 }
 
 func handleDirectory(id string) (dirKind, bool) {

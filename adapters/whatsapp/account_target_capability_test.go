@@ -62,7 +62,7 @@ func TestTargetCapabilitiesHeader(t *testing.T) {
 		{nil, nil, nil},
 		{[]string{"whatsapp.groups_read whatsapp.contacts_read"}, []string{"whatsapp.groups_read", "whatsapp.contacts_read"}, nil},
 		{[]string{"whatsapp.groups_read", "whatsapp.contacts_read"}, nil, denied},
-		{[]string{"whatsapp.groups_read messaging.send"}, nil, denied},
+		{[]string{"whatsapp.groups_read whatsapp.future_read"}, []string{"whatsapp.groups_read"}, nil},
 		{[]string{""}, nil, denied},
 	} {
 		got, err := parseTargetCapabilities(tc.values)
