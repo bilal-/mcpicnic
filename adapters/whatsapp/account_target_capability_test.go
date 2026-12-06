@@ -1,6 +1,9 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"go.mau.fi/whatsmeow/types"
@@ -111,5 +114,37 @@ func TestMemberHandlesRequireTheirIssuingPermission(t *testing.T) {
 	}
 	if caps, err := parseTargetCapabilities([]string{"whatsapp.blocks_read whatsapp.join_requests_read"}); err != nil || len(caps) != 2 {
 		t.Fatalf("member source permissions dropped from header: %v %v", caps, err)
+	}
+}
+
+// The gateway header reaches account actions over the real HTTP route.
+func TestTargetCapabilitiesHeaderOverHTTP(t *testing.T) {
+	d, _ := directoryFixture(t)
+	m := &manager{entries: map[string]*entry{"attempt": {record: record{ID: "synthetic-inbox", Owner: "fixture-owner", State: "paired"}, device: d}}}
+	h := handler(m, "only-synthetic")
+	group, err := d.archive.accountHandle("fixture-grant", accountRef{jid: types.NewJID("120363000000000001", types.GroupServer), kind: "wdg."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(caps ...string) int {
+		req := httptest.NewRequest(http.MethodPost, "/v1/connections/synthetic-inbox/operations/whatsapp_get_group_invite", strings.NewReader(`{"target_id":"`+group+`"}`))
+		req.Header.Set("Authorization", "Bearer only-synthetic")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-MCPicnic-Owner", "fixture-owner")
+		req.Header.Set("X-MCPicnic-Grant", "fixture-grant")
+		for _, c := range caps {
+			req.Header.Add("X-MCPicnic-Target-Capabilities", c)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Code
+	}
+	for _, caps := range [][]string{nil, {"whatsapp.contacts_read"}, {"whatsapp.groups_read", "whatsapp.groups_read"}} {
+		if code := call(caps...); code != http.StatusForbidden {
+			t.Fatalf("caps %v: status %d, want 403", caps, code)
+		}
+	}
+	if code := call("whatsapp.contacts_read whatsapp.groups_read"); code == http.StatusForbidden {
+		t.Fatal("refused with the matching capability")
 	}
 }
