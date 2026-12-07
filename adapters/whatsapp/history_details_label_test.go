@@ -93,3 +93,36 @@ func TestLabelsUnnamedPeerButNotSelf(t *testing.T) {
 		t.Fatal("later page lost the phone's chat name", later.Messages[0].Receipts[0])
 	}
 }
+
+func TestAccountDetailsNamePlaceholderChatsFromIndex(t *testing.T) {
+	for _, read := range []bool{true, false} {
+		d, _ := historyFixture(t)
+		now := time.Now().UTC().Truncate(time.Second)
+		pn, lid := types.NewJID("777", types.DefaultUserServer), types.NewJID("888", types.HiddenUserServer)
+		if err := d.archive.activate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.archive.put(t.Context(), pn.String(), "named", "Ada", "Ada", "hi", now.Add(-30*time.Minute), false); err != nil {
+			t.Fatal(err)
+		}
+		in := opInput{shareReadIDs: read, Limit: 5}
+		historyCall(t, d, "g", "whatsapp_history_details", in)
+		web := historyWebMessage(lid.String(), "m", "fixture", now.Add(-time.Hour))
+		blob := &waHistorySync.HistorySync{SyncType: waHistorySync.HistorySync_RECENT_CONVERSATIONS_ON_DEMAND.Enum(), Conversations: []*waHistorySync.Conversation{{ID: new(lid.String()), PnJID: new(pn.String()), Messages: []*waHistorySync.HistorySyncMsg{web}}}}
+		d.observeHistory(t.Context(), historyNotification(t, d, "peer-1", "answer", blob))
+		got := historyCall(t, d, "g", "whatsapp_history_details", in).(historyDetailsPage)
+		if len(got.Chats) != 1 || got.Chats[0].ID != d.archive.threadID(lid.String()) {
+			t.Fatal(got)
+		}
+		want := "Chat " + got.Chats[0].ID[:6]
+		if read {
+			want = "Ada"
+		}
+		if got.Chats[0].Label != want {
+			t.Fatalf("read=%v: label %q, want %q", read, got.Chats[0].Label, want)
+		}
+		if d.historical.sessions["g"].details.chats[got.Chats[0].ID].Label == "Ada" {
+			t.Fatal("response label leaked into the session")
+		}
+	}
+}

@@ -108,7 +108,7 @@ func TestHistoryReadWaitEndsWithoutNewRequest(t *testing.T) {
 				cancel()
 			case "expire":
 				d.historical.mu.Lock()
-				d.expireHistoryLocked("reader", d.historical.sessions["reader"])
+				d.expireHistoryLocked("reader", d.historical.sessions["reader"], "test")
 				d.historical.mu.Unlock()
 			case "disconnect":
 				d.clearHistory()

@@ -330,7 +330,7 @@
   },
   "whatsapp_history_details": {
     "title": "Inspect WhatsApp history details",
-    "description": "Inspect available archive, mute, pin or unread settings, stars, timed pins, reactions and recipient-level evidence. Provide a conversation ID for chat-specific details; when an eligible starting message and the necessary read access are available, MCPicnic can request that chat directly. Missing fields are unknown. An empty receipt list does not establish who read a message. Participant labels may include phone numbers. For a received snapshot and a specific target, target_observed indicates whether that chat or message appeared in the available metadata.",
+    "description": "Inspect available archive, mute, pin or unread settings, stars, timed pins, reactions and recipient-level evidence. Provide a conversation ID for chat-specific details; when an eligible starting message and the necessary read access are available, MCPicnic can request that chat directly. Missing fields are unknown. An empty receipt list does not establish who read a message. Participant labels may include phone numbers. For a received snapshot and a specific target, target_observed indicates whether that chat or message appeared in the available metadata. Chat settings appear on the first page only. Receipt times are as WhatsApp reported them and can be out of order.",
     "capabilities": {
       "whatsapp.history_read": "Retrieve WhatsApp history",
       "whatsapp.history_details_read": "Read chat settings, reactions and recipient identities"

@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -188,11 +190,13 @@ func (d *whatsappDevice) clearHistorySessionsLocked() {
 	h.sessions = nil
 	h.flights = nil
 }
-func (d *whatsappDevice) expireHistoryLocked(grant string, s *historySession) {
+func (d *whatsappDevice) expireHistoryLocked(grant string, s *historySession, cause string) {
 	h := &d.historical
 	if h.sessions[grant] != s {
 		return
 	}
+	// A fixed cause and age only: no grant, chat or message identifiers.
+	fmt.Fprintf(os.Stderr, "history session ended: %s after %ds\n", cause, int(d.archive.now().Sub(s.expires.Add(-historyCacheLifetime)).Seconds()))
 	delete(h.sessions, grant)
 	s.wakeReaders()
 	s.expired = true
@@ -214,7 +218,7 @@ func (d *whatsappDevice) historySessionLocked(grant string, now time.Time) (*his
 		if now.Before(s.expires) {
 			return s, false, nil
 		}
-		d.expireHistoryLocked(grant, s)
+		d.expireHistoryLocked(grant, s, "lifetime")
 	}
 	if len(h.sessions) >= 4 {
 		return nil, false, historyBusy
@@ -226,7 +230,7 @@ func (d *whatsappDevice) historySessionLocked(grant string, now time.Time) (*his
 	s := &historySession{grant: grant, deletedDirect: make(map[string]bool), aliases: make(map[string]string), id: base64.RawURLEncoding.EncodeToString(nonce[:]), expires: now.Add(historyCacheLifetime), state: "pending", pendingUntil: now.Add(historyResponseWindow),
 		chats: make(map[string]historicalChat), texts: make(map[string]historicalText), blockedChats: make(map[string]bool), blockedMessages: make(map[string]bool), older: make(map[string]*olderRequest)}
 	h.sessions[grant] = s
-	s.timer = time.AfterFunc(historyCacheLifetime, func() { h.mu.Lock(); defer h.mu.Unlock(); d.expireHistoryLocked(grant, s) })
+	s.timer = time.AfterFunc(historyCacheLifetime, func() { h.mu.Lock(); defer h.mu.Unlock(); d.expireHistoryLocked(grant, s, "lifetime") })
 	return s, true, nil
 }
 
@@ -372,7 +376,7 @@ func (d *whatsappDevice) executeHistory(ctx context.Context, grant, op string, i
 		return masked, nil
 	}
 	if targeted && verifiedPair != "" && (s.conflictingHistoryPeer(originalChat, verifiedPair) || s.conflictingHistoryPeer(verifiedPair, originalChat)) {
-		d.expireHistoryLocked(grant, s)
+		d.expireHistoryLocked(grant, s, "conflicting_pair_request")
 		h.mu.Unlock()
 		return nil, historySessionEnded
 	}
@@ -777,7 +781,7 @@ func (d *whatsappDevice) mergeHistoryResponse(s *historySession, blob *waHistory
 			altID = d.archive.threadID(alt.String())
 		}
 		if conflictingTargetPair(onlyChat, verifiedAlternate, id, altID) {
-			d.expireHistoryLocked(s.grant, s)
+			d.expireHistoryLocked(s.grant, s, "conflicting_pair_snapshot")
 			return
 		}
 		prior := s.chats[id]
@@ -794,7 +798,7 @@ func (d *whatsappDevice) mergeHistoryResponse(s *historySession, blob *waHistory
 		if (ambiguous && (onlyChat != "" || prior.alternate != "" || s.aliases[id] != "")) || conflict {
 			// Existing content cannot safely be returned through a re-bound
 			// or ambiguous address in this short-lived session.
-			d.expireHistoryLocked(s.grant, s)
+			d.expireHistoryLocked(s.grant, s, "ambiguous_or_conflicting_snapshot")
 			return
 		}
 		if s.blockedChats[id] || (altID != "" && s.blockedChats[altID]) {
@@ -937,7 +941,7 @@ func (d *whatsappDevice) removeHistoricalText(s *historySession, id string) {
 		return
 	}
 	if len(s.blockedMessages) >= 5000 {
-		d.expireHistoryLocked(s.grant, s)
+		d.expireHistoryLocked(s.grant, s, "deleted_message_limit")
 		return
 	}
 	if s.details != nil {
@@ -955,7 +959,7 @@ func (d *whatsappDevice) removeHistoricalChat(s *historySession, id string) {
 		return
 	}
 	if len(s.blockedChats) >= 1024 {
-		d.expireHistoryLocked(s.grant, s)
+		d.expireHistoryLocked(s.grant, s, "cleared_chat_limit")
 		return
 	}
 	if s.details != nil {
@@ -986,7 +990,7 @@ func (d *whatsappDevice) forgetHistoryChat(j types.JID) {
 	id := d.archive.threadID(j.String())
 	for grant, s := range h.sessions {
 		if len(s.blockedChats) >= 1024 {
-			d.expireHistoryLocked(grant, s)
+			d.expireHistoryLocked(grant, s, "cleared_chat_limit")
 			continue
 		}
 		if directJID(j) {
@@ -994,7 +998,7 @@ func (d *whatsappDevice) forgetHistoryChat(j types.JID) {
 			if _, known := s.chats[resolved]; !known {
 				// A clear in an unmapped PN/LID representation could otherwise
 				// leave another representation of the same chat readable.
-				d.expireHistoryLocked(grant, s)
+				d.expireHistoryLocked(grant, s, "cleared_unmapped_direct_chat")
 				continue
 			}
 			if resolved != id {
@@ -1018,7 +1022,7 @@ func (d *whatsappDevice) forgetHistoryMessage(j types.JID, native string) {
 	id := d.archive.messageID(j.String(), native)
 	for grant, s := range h.sessions {
 		if len(s.blockedMessages) >= 5000 {
-			d.expireHistoryLocked(grant, s)
+			d.expireHistoryLocked(grant, s, "deleted_message_limit")
 			continue
 		}
 		if directJID(j) {

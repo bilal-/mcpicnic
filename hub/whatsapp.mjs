@@ -157,7 +157,7 @@ export function presentWhatsapp(name, value, args, row) {
     if (rest.target_observed === false)
       notes.push(args.message_id
         ? 'No matching message appeared in the available phone metadata. Its receipts, reactions, star and pin remain unknown; this does not show that none exist.'
-        : 'No metadata for this chat appeared in the available phone reply. Its settings and message details remain unknown.');
+        : 'No metadata for this chat appeared in the available phone reply. Its settings and message details remain unknown. The phone can include the chat in a later reply, so repeating the request shortly may help.');
     // The phone can key a direct chat by its other WhatsApp address. A directory
     // ID (wdg., wdc.) is always answered with chat IDs, so only chat IDs compare.
     if (args.conversation_id && !args.conversation_id.includes('.') &&
