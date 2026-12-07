@@ -27,6 +27,9 @@ const reasonMessages = {
     adapter_unreachable: 'MCPicnic could not reach the WhatsApp service. Retry later.',
     invalid_adapter_response: 'The WhatsApp service returned a response MCPicnic could not check, so it was withheld. Retry the request.'
   },
+  invalid_input: {
+    invalid_cursor: 'The cursor is not valid here. A cursor works only with the tool, account and arguments that returned it, and history cursors end with their ten-minute session. Repeat the request without the cursor.'
+  },
   not_found: {
     media_expired: 'WhatsApp no longer serves this attachment. The message may remain visible on the phone.',
     media_unavailable: 'WhatsApp did not return a usable copy of this attachment, so retrying is unlikely to help. Open it on the phone.'

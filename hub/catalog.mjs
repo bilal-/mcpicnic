@@ -122,6 +122,18 @@ export function validateCoverage(manifest) {
 }
 
 export const discoveryTool = tool('list_inboxes', true);
+// A downloaded file travels as an MCP image, audio or resource part. Clients
+// can echo structured content as text, so the published result describes the
+// file without repeating its bytes; the hub still checks the adapter's copy.
+function operation(name, required) {
+  const t = tool(name, !required.includes('messaging.send'));
+  const adapterOutput = t.outputSchema;
+  if (adapterOutput?.properties?.data_base64) {
+    const { data_base64, ...properties } = adapterOutput.properties;
+    t.outputSchema = { ...adapterOutput, properties, required: adapterOutput.required.filter(key => key !== 'data_base64') };
+  }
+  return { required, tool: t, adapterOutput };
+}
 export const apps = {
   [whatsapp.id]: {
     id: whatsapp.id,
@@ -130,7 +142,7 @@ export const apps = {
     operations: Object.fromEntries(
       Object.entries(whatsapp.operations).map(([name, required]) => [
         name,
-        { required, tool: tool(name, !required.includes('messaging.send')) }
+        operation(name, required)
       ])
     )
   }

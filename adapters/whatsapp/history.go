@@ -82,7 +82,19 @@ func (s *historySession) requestForChat(chat, alternate string) *olderRequest {
 	if r := s.older[chat]; r != nil {
 		return r
 	}
-	return s.older[alternate]
+	if r := s.older[alternate]; r != nil {
+		return r
+	}
+	// The phone may answer a chat request under the chat's other address.
+	// Only a pair the phone supplied in this session links the two.
+	for _, other := range []string{s.chats[chat].alternate, s.aliases[chat]} {
+		if other != "" && other != chat && !s.conflictingHistoryPeer(chat, other) && !s.conflictingHistoryPeer(other, chat) {
+			if r := s.older[other]; r != nil {
+				return r
+			}
+		}
+	}
+	return nil
 }
 
 func (s *historySession) diagnostics(in opInput) historyDiagnostics {
@@ -621,7 +633,7 @@ func (d *whatsappDevice) historyResponse(ctx context.Context, s *historySession,
 		}
 		texts := page.(historicalTexts)
 		remaining := time.Until(deadline)
-		if len(texts.Messages) != 0 || texts.State != "pending" || s.older[chat] == nil || remaining <= 0 {
+		if len(texts.Messages) != 0 || texts.State != "pending" || s.requestForChat(chat, in.directoryAltID) == nil || remaining <= 0 {
 			return page, nil
 		}
 		d.waitHistoryChangeLocked(ctx, s, remaining)
@@ -900,9 +912,9 @@ func (d *whatsappDevice) mergeHistoryResponse(s *historySession, blob *waHistory
 			}
 			senderJID := jid
 			if jid.Server == types.GroupServer {
-				senderJID, _ = types.ParseJID(key.GetParticipant())
+				senderJID, _ = types.ParseJID(canonicalHistoryAddress(key.GetParticipant()))
 				if senderJID.IsEmpty() {
-					senderJID, _ = types.ParseJID(w.GetParticipant())
+					senderJID, _ = types.ParseJID(canonicalHistoryAddress(w.GetParticipant()))
 				}
 			}
 			if fromMe {
@@ -910,7 +922,11 @@ func (d *whatsappDevice) mergeHistoryResponse(s *historySession, blob *waHistory
 			}
 			at := time.Unix(int64(w.GetMessageTimestamp()), 0).UTC()
 			info := types.MessageInfo{ID: key.GetID(), Timestamp: at, MessageSource: types.MessageSource{Chat: jid, Sender: senderJID, IsFromMe: fromMe, IsGroup: jid.Server == types.GroupServer}}
-			s.texts[mid] = historicalText{message{mid, id, bounded(sender, 192), at.Format(time.RFC3339Nano), text}, info}
+			row := message{ID: mid, Conversation: id, Sender: bounded(sender, 192), Timestamp: at.Format(time.RFC3339Nano), Text: text}
+			if sender == "Participant" && directJID(senderJID.ToNonAD()) {
+				row.unnamed = senderJID.ToNonAD()
+			}
+			s.texts[mid] = historicalText{row, info}
 			s.bytes += len(text)
 		}
 	}

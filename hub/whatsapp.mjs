@@ -154,6 +154,11 @@ export function presentWhatsapp(name, value, args, row) {
     // Only the hub writes this note.
     const { observation_note, ...rest } = value;
     const notes = [];
+    if (!args.conversation_id) notes.push({
+      pending: 'The phone has not answered the account-wide request yet, so this list is incomplete. Ask again in a few seconds.',
+      timed_out: 'The phone did not answer the account-wide request in time, so these are only chats seen in other replies this session. Request a specific conversation_id for its details.',
+      failed: 'The account-wide request to the phone failed, so these are only chats seen in other replies this session. Request a specific conversation_id for its details.'
+    }[rest.sync_state] ?? 'This lists the chats in the phone replies received during this ten-minute session, not every chat on the account.');
     if (rest.target_observed === false)
       notes.push(args.message_id
         ? 'No matching message appeared in the available phone metadata. Its receipts, reactions, star and pin remain unknown; this does not show that none exist.'
@@ -185,7 +190,8 @@ export function presentWhatsapp(name, value, args, row) {
     const part = ['audio', 'image'].includes(kind)
       ? { type: kind, mimeType: value.mime_type, data: value.data_base64 }
       : { type: 'resource', resource: { uri: 'mcpicnic:attachment/' + encodeURIComponent(args.message_id ?? args.item_id), mimeType: value.mime_type, blob: value.data_base64 } };
-    return { structuredContent: value, content: [part] };
+    const { data_base64, ...file } = value;
+    return { structuredContent: file, content: [part, { type: 'text', text: JSON.stringify(file) }] };
   }
   return success(value);
 }

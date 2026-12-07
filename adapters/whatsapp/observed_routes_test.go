@@ -14,17 +14,17 @@ func TestObservedOperationInputs(t *testing.T) {
 		valid    bool
 	}{
 		{"whatsapp_list_status_activity", "{}", true},
-		{"whatsapp_list_status_activity", `{"conversation_id":"chat"}`, false},
+		{"whatsapp_list_status_activity", `{"conversation_id":"chat4567890123456789012345678901234567890ab"}`, false},
 		{"whatsapp_list_status_activity", `{"cursor":"any"}`, false},
-		{"whatsapp_list_observed_pins", `{"conversation_id":"chat"}`, true},
+		{"whatsapp_list_observed_pins", `{"conversation_id":"chat4567890123456789012345678901234567890ab"}`, true},
 		{"whatsapp_list_observed_pins", "{}", false},
-		{"whatsapp_list_observed_pins", `{"conversation_id":"chat","limit":1}`, false},
-		{"whatsapp_get_chat_settings", `{"conversation_id":"chat"}`, true},
-		{"whatsapp_get_chat_settings", `{"conversation_id":"chat","archived":true}`, false},
-		{"whatsapp_request_history_items", `{"conversation_id":"chat","anchor_after":"2026-01-02T00:01:30Z"}`, true},
-		{"whatsapp_request_history_items", `{"conversation_id":"chat","anchor_after":"yesterday"}`, false},
-		{"whatsapp_request_history_items", `{"conversation_id":"chat","anchor_after":null}`, false},
-		{"whatsapp_list_message_items", `{"conversation_id":"chat","anchor_after":"2026-01-02T00:01:30Z"}`, false},
+		{"whatsapp_list_observed_pins", `{"conversation_id":"chat4567890123456789012345678901234567890ab","limit":1}`, false},
+		{"whatsapp_get_chat_settings", `{"conversation_id":"chat4567890123456789012345678901234567890ab"}`, true},
+		{"whatsapp_get_chat_settings", `{"conversation_id":"chat4567890123456789012345678901234567890ab","archived":true}`, false},
+		{"whatsapp_request_history_items", `{"conversation_id":"chat4567890123456789012345678901234567890ab","anchor_after":"2026-01-02T00:01:30Z"}`, true},
+		{"whatsapp_request_history_items", `{"conversation_id":"chat4567890123456789012345678901234567890ab","anchor_after":"yesterday"}`, false},
+		{"whatsapp_request_history_items", `{"conversation_id":"chat4567890123456789012345678901234567890ab","anchor_after":null}`, false},
+		{"whatsapp_list_message_items", `{"conversation_id":"chat4567890123456789012345678901234567890ab","anchor_after":"2026-01-02T00:01:30Z"}`, false},
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.body))
 		r.Header.Set("Content-Type", "application/json")
@@ -58,7 +58,7 @@ func TestGatewayDirectoryHeaderAndReceiptShape(t *testing.T) {
 	if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &page) != nil || len(page.Items) == 0 {
 		t.Fatal("directory not available over HTTP")
 	}
-	body, _ := json.Marshal(map[string]string{"conversation_id": page.Items[0].ID, "message_id": "synthetic-unknown-message"})
+	body, _ := json.Marshal(map[string]string{"conversation_id": page.Items[0].ID, "message_id": "synthetic-unknown-message-0123456789abcdefg"})
 	for _, tc := range []struct {
 		owner, cap string
 		code       int
@@ -101,5 +101,29 @@ func TestPinMessageIDHeaderIsTrustedAndUnambiguous(t *testing.T) {
 		if w.Code != tc.status {
 			t.Fatalf("%s expected %d, received %d", tc.op, tc.status, w.Code)
 		}
+	}
+}
+
+func TestMalformedItemIDsAreNotFound(t *testing.T) {
+	good := "chat4567890123456789012345678901234567890ab"
+	for _, tt := range []struct{ op, body string }{
+		{"read_thread", `{"conversation_id":"bogus-chat"}`},
+		{"whatsapp_read_history", `{"conversation_id":"bogus-chat","chat_only":true}`},
+		{"whatsapp_history_details", `{"conversation_id":"bogus-chat"}`},
+		{"whatsapp_history_details", `{"conversation_id":"` + good + `","message_id":"bogus"}`},
+		{"get_message_receipt", `{"conversation_id":"` + good + `","message_id":"bogus"}`},
+		{"whatsapp_get_chat_settings", `{"conversation_id":"` + good + `!"}`},
+		{"whatsapp_history_details", `{"conversation_id":"` + good + `","message_id":"wdc.sealed"}`},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.body))
+		r.Header.Set("Content-Type", "application/json")
+		if _, err := parseOperation(tt.op, r, httptest.NewRecorder()); err != missing {
+			t.Fatalf("%s %s: %v", tt.op, tt.body, err)
+		}
+	}
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"conversation_id":"wdc.sealed"}`))
+	r.Header.Set("Content-Type", "application/json")
+	if _, err := parseOperation("read_thread", r, httptest.NewRecorder()); err != nil {
+		t.Fatal("directory handle rejected", err)
 	}
 }

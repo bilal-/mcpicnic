@@ -126,3 +126,30 @@ func TestAccountDetailsNamePlaceholderChatsFromIndex(t *testing.T) {
 		}
 	}
 }
+
+// A conversation field that the snapshot's own mapping table contradicts must
+// not admit a receipt from the other address.
+func TestReceiptNeedsAdmittedPair(t *testing.T) {
+	d, _ := historyFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	lid := types.NewJID("888", types.HiddenUserServer)
+	claimed, mapped := types.NewJID("777", types.DefaultUserServer), types.NewJID("666", types.DefaultUserServer)
+	in := opInput{Limit: 5}
+	historyCall(t, d, "g", "whatsapp_history_details", in)
+	web := historyWebMessage(lid.String(), "m", "fixture", now.Add(-time.Hour))
+	web.Message.Key.FromMe = new(true)
+	web.Message.UserReceipt = []*waWeb.UserReceipt{{UserJID: new(claimed.String()), ReadTimestamp: new(now.Add(-30 * time.Minute).Unix())}}
+	blob := &waHistorySync.HistorySync{SyncType: waHistorySync.HistorySync_RECENT_CONVERSATIONS_ON_DEMAND.Enum(),
+		PhoneNumberToLidMappings: []*waHistorySync.PhoneNumberToLIDMapping{{PnJID: new(mapped.String()), LidJID: new(lid.String())}},
+		Conversations:            []*waHistorySync.Conversation{{ID: new(lid.String()), PnJID: new(claimed.String()), Messages: []*waHistorySync.HistorySyncMsg{web}}}}
+	d.observeHistory(t.Context(), historyNotification(t, d, "peer-1", "answer", blob))
+	s := d.historical.sessions["g"]
+	if s == nil {
+		t.Skip("session ended on the contradiction, which also withholds the receipt")
+	}
+	for _, m := range s.details.messages {
+		if len(m.Receipts) != 0 {
+			t.Fatal("receipt admitted through a contradicted pair", m.Receipts)
+		}
+	}
+}

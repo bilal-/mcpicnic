@@ -72,7 +72,7 @@ func TestDirectorySeparationAndScopedPaging(t *testing.T) {
 		t.Fatal(second)
 	}
 	for _, trial := range []struct{ op, grant string }{{"whatsapp_list_groups", "another"}, {"whatsapp_list_communities", "g"}} {
-		if _, err := d.execute(t.Context(), trial.grant, trial.op, in); err != invalid {
+		if _, err := d.execute(t.Context(), trial.grant, trial.op, in); err != invalidCursor {
 			t.Fatal("cursor crossed grant or operation")
 		}
 	}

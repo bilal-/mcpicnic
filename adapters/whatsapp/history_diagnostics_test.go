@@ -281,3 +281,27 @@ func TestOperatorProbeRequiresInternalHeadersAndSingleChat(t *testing.T) {
 		}
 	}
 }
+
+// When the phone answers under the chat's other address, the chat request
+// still describes this read instead of an earlier account request.
+func TestChatOnlyReadReportsChatRequestUnderOtherAddress(t *testing.T) {
+	d, _ := historyFixture(t)
+	now := time.Now()
+	d.archive.now = func() time.Time { return now }
+	pn, lid := types.NewJID("777", types.DefaultUserServer), types.NewJID("888", types.HiddenUserServer)
+	addAnchorText(t, d, pn, "native-key", now.Add(-time.Hour), false)
+	historyCall(t, d, "grant", "whatsapp_list_history_chats", opInput{Limit: 25, historyStatus: true})
+	chat := opInput{Limit: 25, Conversation: d.archive.threadID(pn.String()), ChatOnly: true, historyStatus: true, shareReadIDs: true}
+	first := historyCall(t, d, "grant", "whatsapp_read_history", chat).(historicalTexts)
+	if first.historyDiagnostics.RequestScope != "chat" {
+		t.Fatal(first.historyDiagnostics)
+	}
+	// The account snapshot keys the chat by its LID and names its PN.
+	web := historyWebMessage(lid.String(), "other", "fixture", now.Add(-2*time.Hour))
+	blob := &waHistorySync.HistorySync{SyncType: waHistorySync.HistorySync_RECENT_CONVERSATIONS_ON_DEMAND.Enum(), Conversations: []*waHistorySync.Conversation{{ID: new(lid.String()), PnJID: new(pn.String()), Messages: []*waHistorySync.HistorySyncMsg{web}}}}
+	d.observeHistory(t.Context(), historyNotification(t, d, "peer-1", "account", blob))
+	got := historyCall(t, d, "grant", "whatsapp_read_history", chat).(historicalTexts)
+	if got.historyDiagnostics.RequestScope != "chat" {
+		t.Fatal(got.historyDiagnostics, got.State, got.AnchorStatus)
+	}
+}

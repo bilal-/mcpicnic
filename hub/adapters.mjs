@@ -164,7 +164,7 @@ export async function execute(env, grant, row, name, args, fetcher, access) {
     // Only the hub can attach a recent-index page after checking both permissions.
     if (row.app_id === 'whatsapp' && ['list_threads', 'whatsapp_list_history_chats'].includes(name) && value && Object.hasOwn(value, 'indexed_page'))
       return failure('temporarily_unavailable', 'invalid_adapter_response');
-    if (!matches(value, apps[row.app_id].operations[name].tool.outputSchema))
+    if (!matches(value, apps[row.app_id].operations[name].adapterOutput ?? apps[row.app_id].operations[name].tool.outputSchema))
       return mutating ? failure('delivery_unknown') : failure('temporarily_unavailable', 'invalid_adapter_response');
     return row.app_id === 'whatsapp' ? presentWhatsapp(name, value, args, row) : success(value);
   } catch (error) {

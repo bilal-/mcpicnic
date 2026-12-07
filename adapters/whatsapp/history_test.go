@@ -158,7 +158,7 @@ func TestHistoricalSearchAlreadyLinkedAndScoped(t *testing.T) {
 	if x := historyCall(t, d, "one", "whatsapp_search_history", opInput{Query: "unrequested", Limit: 5}).(historicalTexts); len(x.Messages) != 0 {
 		t.Fatal(x)
 	}
-	if _, err := d.executeHistory(ctx, "other", "whatsapp_search_history", q); err != invalid {
+	if _, err := d.executeHistory(ctx, "other", "whatsapp_search_history", q); err != invalidCursor {
 		t.Fatal("history cursor crossed grant", err)
 	}
 	var n int

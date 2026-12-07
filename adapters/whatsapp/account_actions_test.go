@@ -190,7 +190,7 @@ func TestAccountDirectoriesAndChannelPagination(t *testing.T) {
 	if err != nil || post.post != 2 {
 		t.Fatal(post, err)
 	}
-	if _, err = d.readAccountVia(ctx, fixture, "wrong", "whatsapp_read_channel", input, ch); err != invalid || fixture.channelCalls != 2 {
+	if _, err = d.readAccountVia(ctx, fixture, "wrong", "whatsapp_read_channel", input, ch); err != invalidCursor || fixture.channelCalls != 2 {
 		t.Fatal("replayed cursor reached provider")
 	}
 	input.Cursor = ""
