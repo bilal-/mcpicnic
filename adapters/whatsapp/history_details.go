@@ -16,6 +16,7 @@ import (
 
 type historyChatDetail struct {
 	source       historyDetailScope
+	alternate    string  // verified other address, set only on response copies
 	ID           string  `json:"conversation_id"`
 	Label        string  `json:"label"`
 	Archived     *bool   `json:"archived,omitempty"`
@@ -77,6 +78,29 @@ type historyDetailsPage struct {
 }
 
 func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string, in opInput) (any, error) {
+	page, err := d.historyDetailsLocked(ctx, grant, in)
+	if err != nil || in.Conversation != "" || !in.shareReadIDs {
+		return page, err
+	}
+	// An account-wide list can name placeholder chats from the caller's own
+	// recent index, looked up after the history lock is released.
+	result := page.(historyDetailsPage)
+	result.Chats = slices.Clone(result.Chats)
+	for i, c := range result.Chats {
+		if placeholderLabel(c.Label, c.ID) {
+			label := d.archive.threadLabel(ctx, c.ID)
+			if label == "" && c.alternate != "" {
+				label = d.archive.threadLabel(ctx, c.alternate)
+			}
+			if label != "" {
+				result.Chats[i].Label = label
+			}
+		}
+	}
+	return result, nil
+}
+
+func (d *whatsappDevice) historyDetailsLocked(ctx context.Context, grant string, in opInput) (any, error) {
 	if in.MessageID != "" && in.Conversation == "" || in.Limit < 1 || in.Limit > 100 {
 		return nil, invalid
 	}
@@ -265,7 +289,11 @@ func (d *whatsappDevice) executeHistoryDetails(ctx context.Context, grant string
 	nowString := d.archive.now().UTC()
 	for _, id := range ids {
 		if in.Conversation == "" {
-			result.Chats = append(result.Chats, meta.chats[id])
+			chat := meta.chats[id]
+			if alt := s.chats[id].alternate; alt != "" && !s.conflictingHistoryPeer(id, alt) && !s.conflictingHistoryPeer(alt, id) {
+				chat.alternate = alt
+			}
+			result.Chats = append(result.Chats, chat)
 			continue
 		}
 		m := meta.messages[id]
