@@ -27,7 +27,11 @@ func (d *whatsappDevice) execute(ctx context.Context, grant, op string, in opInp
 	}
 	self := identity.jid.String()
 	if isHistoryOperation(op) {
-		return d.executeHistory(ctx, grant, op, in)
+		page, err := d.executeHistory(ctx, grant, op, in)
+		if err == nil && slices.Contains(in.targetCaps, "whatsapp.contacts_read") {
+			page = d.nameFromContacts(ctx, page)
+		}
+		return page, err
 	}
 	if isAccountAction(op) {
 		return d.executeAccountAction(ctx, grant, op, in)

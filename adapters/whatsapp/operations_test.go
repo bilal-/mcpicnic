@@ -75,7 +75,7 @@ func TestArchivePagingAndIsolation(t *testing.T) {
 	if len(second.Threads) != 1 || second.Threads[0].ID == first.Threads[0].ID || second.Cursor == "" {
 		t.Fatal("thread pagination skipped or repeated a page")
 	}
-	if _, err = a.read(t.Context(), "self", "another-grant", "list_threads", in); err != invalid {
+	if _, err = a.read(t.Context(), "self", "another-grant", "list_threads", in); err != invalidCursor {
 		t.Fatal("list cursor replayed under another grant")
 	}
 	s := opInput{Query: "NEEDLE", Limit: 1}
@@ -99,11 +99,11 @@ func TestArchivePagingAndIsolation(t *testing.T) {
 		t.Fatal("incomplete search results")
 	}
 	s.Query = "another"
-	if _, err = a.read(t.Context(), "self", "g", "search_messages", s); err != invalid {
+	if _, err = a.read(t.Context(), "self", "g", "search_messages", s); err != invalidCursor {
 		t.Fatal("cursor accepted different query")
 	}
 	s.Query = "NEEDLE"
-	if _, err = b.read(t.Context(), "self", "g", "search_messages", s); err != invalid {
+	if _, err = b.read(t.Context(), "self", "g", "search_messages", s); err != invalidCursor {
 		t.Fatal("cursor crossed connections")
 	}
 	in = opInput{Limit: 100, Conversation: a.threadID("chat")}

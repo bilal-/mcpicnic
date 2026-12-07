@@ -179,7 +179,11 @@ func (d *whatsappDevice) ownerHistoryPage(ctx context.Context, includeText bool)
 		}
 		at := time.UnixMilli(ts).UTC()
 		sender, _ := types.ParseJID(row.SenderAddress)
-		texts = append(texts, historicalText{row: message{id, chat, row.Sender, at.Format(time.RFC3339Nano), row.Body}, info: types.MessageInfo{ID: row.Native, Timestamp: at, MessageSource: types.MessageSource{Chat: j, Sender: sender, IsFromMe: row.FromMe, IsGroup: j.Server == types.GroupServer}}})
+		m := message{ID: id, Conversation: chat, Sender: row.Sender, Timestamp: at.Format(time.RFC3339Nano), Text: row.Body}
+		if row.Sender == "Participant" && !row.FromMe && directJID(sender) {
+			m.unnamed = sender.ToNonAD()
+		}
+		texts = append(texts, historicalText{row: m, info: types.MessageInfo{ID: row.Native, Timestamp: at, MessageSource: types.MessageSource{Chat: j, Sender: sender, IsFromMe: row.FromMe, IsGroup: j.Server == types.GroupServer}}})
 	}
 	return chats, texts, rows.Err()
 }

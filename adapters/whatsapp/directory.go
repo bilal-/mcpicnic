@@ -253,7 +253,7 @@ func (d *whatsappDevice) listDirectory(ctx context.Context, k dirKind, grant str
 			i++
 		}
 		if i == len(entries) {
-			return nil, invalid
+			return nil, invalidCursor
 		}
 		i++
 	}

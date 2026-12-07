@@ -27,8 +27,9 @@ type historyChatDetail struct {
 	MutedUntil   *uint64 `json:"mute_end_unix,omitempty"`
 }
 type historyRecipient struct {
-	ID    string `json:"participant_id"`
-	Label string `json:"label,omitempty"`
+	ID    string    `json:"participant_id"`
+	Label string    `json:"label,omitempty"`
+	jid   types.JID // used only to look up a saved contact name
 	// peer marks the other person in a direct chat; unnamed marks a recipient
 	// WhatsApp sent no name for, whose label is empty or the phone number.
 	peer, unnamed bool
@@ -509,7 +510,12 @@ func (d *whatsappDevice) mergeHistoryDetails(s *historySession, grant string, bl
 					if j.Server != types.GroupServer && jid.ToNonAD() != j {
 						// Accept the alternate identity only when the phone
 						// explicitly pairs these addresses in this conversation.
-						if historyConversationAlternate(c, j) != jid.ToNonAD() {
+						// The session admitted the pair only if the snapshot's
+						// mapping table agreed; a conversation field alone is
+						// not enough, since receipts can carry saved names.
+						other := d.archive.threadID(jid.ToNonAD().String())
+						if historyConversationAlternate(c, j) != jid.ToNonAD() || chat.alternate != other ||
+							s.conflictingHistoryPeer(cid, other) || s.conflictingHistoryPeer(other, cid) {
 							continue
 						}
 					}
@@ -559,7 +565,7 @@ func (d *whatsappDevice) historyPerson(grant, raw string, names map[string]strin
 	if unnamed && j.Server == types.DefaultUserServer {
 		label = "+" + bounded(j.User, 32)
 	}
-	return historyRecipient{ID: d.archive.mac("history-participant", grant, j.String()), Label: label, unnamed: unnamed}, true
+	return historyRecipient{ID: d.archive.mac("history-participant", grant, j.String()), Label: label, unnamed: unnamed, jid: j.ToNonAD()}, true
 }
 func historyReceiptTime(seconds int64, now time.Time) string {
 	if seconds <= 0 || seconds > now.Add(time.Minute).Unix() {

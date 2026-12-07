@@ -1327,12 +1327,21 @@ test('downloads return image and audio parts directly and other files as an atta
   ]) {
     media = {data_base64: 'AQID', mime_type: mime, size: 3, filename: 'fixture'};
     const result = await call('whatsapp_download_media', {conversation_id: 'chat', message_id: 'm/1'});
-    assert.deepEqual(result.content, [part]);
-    assert.deepEqual(result.structuredContent, media);
+    // The bytes travel once, in the file part; the structured result only describes the file.
+    const file = {mime_type: mime, size: 3, filename: 'fixture'};
+    assert.deepEqual(result.content, [part, {type: 'text', text: JSON.stringify(file)}]);
+    assert.deepEqual(result.structuredContent, file);
+    assert(matches(result.structuredContent, apps.whatsapp.operations.whatsapp_download_media.tool.outputSchema));
   }
+  assert(!JSON.stringify(apps.whatsapp.operations.whatsapp_download_media.tool.outputSchema).includes('data_base64'));
   media = {data_base64: 'AQID', mime_type: 'video/mp4', size: 3, filename: 'status'};
   const status = await call('whatsapp_download_status_media', {item_id: 'item 1'});
-  assert.deepEqual(status.content, [{type: 'resource', resource: {uri: 'mcpicnic:attachment/item%201', mimeType: 'video/mp4', blob: 'AQID'}}]);
+  assert.deepEqual(status.content, [{type: 'resource', resource: {uri: 'mcpicnic:attachment/item%201', mimeType: 'video/mp4', blob: 'AQID'}}, {type: 'text', text: JSON.stringify({mime_type: 'video/mp4', size: 3, filename: 'status'})}]);
+  assert.equal(status.structuredContent.data_base64, undefined);
+  // An adapter reply without the bytes is withheld, not published as an empty file.
+  media = {mime_type: 'image/png', size: 3, filename: 'fixture'};
+  const missing = await call('whatsapp_download_media', {conversation_id: 'chat', message_id: 'm/1'});
+  assert.equal(JSON.parse(missing.content[0].text).reason, 'invalid_adapter_response');
 });
 
 test('a bounded group refusal suggests the member role check only when that account can use it', async t => {
@@ -1535,4 +1544,68 @@ test('a details reply under the chat’s other address explains the different ID
   assert.equal((await call('other')).observation_note, undefined);
   // A directory ID is always answered with chat IDs; that is not another address.
   assert.equal((await call('wdc.sealed')).observation_note, undefined);
+});
+
+test('account-wide details explain what the list covers', async t => {
+  let state = 'pending';
+  const s = await setup(t, () => Response.json({history_coverage: 'partial', sync_state: state, chats: [], messages: []}));
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...apps.whatsapp.operations.whatsapp_history_details.required)]);
+  const call = async () => (await (await s.rpc(grant.access_token, 'tools/call', {name: 'whatsapp_history_details', arguments: {connection_id: 'a1'}})).json()).result.structuredContent;
+  assert.match((await call()).observation_note, /has not answered .* Ask again/);
+  state = 'timed_out';
+  assert.match((await call()).observation_note, /did not answer .* specific conversation_id/);
+  state = 'received';
+  assert.match((await call()).observation_note, /not every chat on the account/);
+});
+
+test('saved contact names are withheld when the contacts permission is revoked in flight', async t => {
+  let revoke = false;
+  const required = apps.whatsapp.operations.whatsapp_read_history.required;
+  const s = await setup(t, async () => {
+    if (revoke) await s.db.prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?')
+      .bind(JSON.stringify(required), 'a1').run();
+    return Response.json({history_coverage: 'partial', sync_state: 'received', messages: [{message_id: 'm', conversation_id: 'c', sender: 'Ada', timestamp: '2026-01-01T00:00:00Z', text: 'hi'}]});
+  });
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...required, 'whatsapp.contacts_read')]);
+  const read = async () => (await (await s.rpc(grant.access_token, 'tools/call', {name: 'whatsapp_read_history', arguments: {connection_id: 'a1', conversation_id: 'c'}})).json()).result;
+  assert.equal((await read()).structuredContent.messages[0].sender, 'Ada');
+  assert.match(s.calls.at(-1).targetCapabilities, /whatsapp\.contacts_read/);
+  revoke = true;
+  assert.equal(JSON.parse((await read()).content[0].text).code, 'access_denied');
+});
+
+test('a bad cursor says so, and history tools treat "phone:" as the start', async t => {
+  const s = await setup(t, (name, args) => args?.cursor
+    ? Response.json({code: 'invalid_input', reason: 'invalid_cursor', message: 'x'}, {status: 400})
+    : Response.json({history_coverage: 'partial', sync_state: 'received', threads: [{conversation_id: 'c', label: 'Ada'}]}));
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...apps.whatsapp.operations.whatsapp_list_history_chats.required)]);
+  const call = async cursor => (await (await s.rpc(grant.access_token, 'tools/call', {name: 'whatsapp_list_history_chats', arguments: {connection_id: 'a1', cursor}})).json()).result;
+  const bad = JSON.parse((await call('garbage')).content[0].text);
+  assert.equal(bad.reason, 'invalid_cursor');
+  assert.match(bad.message, /cursor is not valid here/);
+  const start = await call('phone:');
+  assert.equal(start.isError, undefined);
+  assert.equal(s.calls.at(-1).args.cursor, undefined);
+});
+
+test('history details also treat "phone:" as the start', async t => {
+  const s = await setup(t, () => Response.json({history_coverage: 'partial', sync_state: 'received', chats: [], messages: []}));
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', ...apps.whatsapp.operations.whatsapp_history_details.required)]);
+  const result = (await (await s.rpc(grant.access_token, 'tools/call', {name: 'whatsapp_history_details', arguments: {connection_id: 'a1', cursor: 'phone:'}})).json()).result;
+  assert.equal(result.isError, undefined);
+  assert.equal(s.calls.at(-1).args.cursor, undefined);
+});
+
+test('an indexed read is not withheld for contacts access it never used', async t => {
+  let revoke = false;
+  const s = await setup(t, async name => {
+    if (revoke) await s.db.prepare('UPDATE hub_connections SET permissions=? WHERE connection_id=?')
+      .bind(JSON.stringify(['messaging.read']), 'a1').run();
+    if (name === 'read_thread') return Response.json({messages: [{message_id: 'm', conversation_id: 'c', sender: 'Ada', timestamp: '2026-01-01T00:00:00Z', text: 'hi'}], history_coverage: 'partial'});
+  });
+  const grant = await s.grant(await s.register(), alice, [s.pick('a1', 'messaging.read', 'whatsapp.contacts_read')]);
+  revoke = true;
+  const result = (await (await s.rpc(grant.access_token, 'tools/call', {name: 'read_thread', arguments: {connection_id: 'a1', conversation_id: 'c'}})).json()).result;
+  assert.equal(result.isError, undefined);
+  assert.equal(result.structuredContent.messages[0].sender, 'Ada');
 });

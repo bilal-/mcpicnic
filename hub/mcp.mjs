@@ -129,7 +129,13 @@ async function toolRequest(call, req, env, grant, fetcher) {
     for (const row of rows) for (const [name, op] of row.operations) tools.set(name, op.tool);
     return rpcResult(call.id, { tools: [...tools.values()].sort((a, b) => a.name.localeCompare(b.name)) });
   }
-  const args = params.arguments ?? {};
+  let args = params.arguments ?? {};
+  // The dedicated history tools always read phone history, so the "phone:"
+  // cursor that the general reads accept means "start" here.
+  if ([...phoneReads.values(), 'whatsapp_history_details'].includes(params.name) && args?.cursor === 'phone:') {
+    const { cursor, ...rest } = args;
+    args = rest;
+  }
   if (params.name === discoveryTool.name) {
     if (!rows.length || !matches(args, discoveryTool.inputSchema))
       return rpcResult(call.id, failure(rows.length ? 'invalid_input' : 'access_denied'));
@@ -194,6 +200,12 @@ async function toolRequest(call, req, env, grant, fetcher) {
   const readOnly = row.operations.get(params.name).tool.annotations?.readOnlyHint === true;
   const groupNamesUsed = row.app_id === 'whatsapp' && access.targetCapabilities.includes('whatsapp.groups_read') &&
     ['list_threads', 'whatsapp_list_history_chats'].includes(params.name);
+  // With contacts access the adapter names unnamed senders and receipt or
+  // reaction participants from saved contacts, so the result relies on it.
+  const contactNamesOffered = row.app_id === 'whatsapp' && access.targetCapabilities.includes('whatsapp.contacts_read');
+  const contactNamedReads = new Set(['whatsapp_read_history', 'whatsapp_search_history', 'whatsapp_history_details']);
+  // Set once a history read that can carry saved names has run.
+  let contactNamesUsed = contactNamesOffered && contactNamedReads.has(params.name);
   async function release(result, extra = []) {
     if (!readOnly || result.isError) return result;
     if (!(await authorized(req, env))) return failure('access_denied');
@@ -201,6 +213,7 @@ async function toolRequest(call, req, env, grant, fetcher) {
     const allowed = latest ? JSON.parse(latest.permissions) : [];
     const needed = [...row.operations.get(params.name).required, ...extra];
     if (groupNamesUsed) needed.push('whatsapp.groups_read');
+    if (contactNamesUsed) needed.push('whatsapp.contacts_read');
     return needed.every(id => allowed.includes(id)) ? result : failure('access_denied');
   }
   const callRequested = () => execute(env, grant, row, params.name, args, fetcher, access);
@@ -220,7 +233,7 @@ async function toolRequest(call, req, env, grant, fetcher) {
     if (includeIndex) needed.push('messaging.read');
     if (directory.capability) needed.push(directory.capability);
     if (access.historyRef) needed.push('messaging.read', 'whatsapp.message_items_read', 'whatsapp.history_read');
-    if (access.contactRef) needed.push('whatsapp.contacts_read');
+    if (access.contactRef || (contactNamesOffered && contactNamedReads.has(operation))) needed.push('whatsapp.contacts_read');
     if (['whatsapp_read_history', 'whatsapp_history_details'].includes(operation) && access.messageRead) needed.push('messaging.read');
     if (access.richRead && richReferenceReads.has(operation)) needed.push('messaging.read', 'whatsapp.message_items_read');
     return needed.every(id => allowed.includes(id));
@@ -229,6 +242,7 @@ async function toolRequest(call, req, env, grant, fetcher) {
     // A recent-index read may precede this call. The phone can then take seconds to reply.
     if (!(await mayReturnHistory(operation))) return failure('access_denied');
     const result = await execute(env, grant, row, operation, phoneArgs, fetcher, access);
+    if (contactNamesOffered && contactNamedReads.has(operation) && !result.isError) contactNamesUsed = true;
     if ((access.historyRef || delayedHistoryReads.has(operation) || (access.richRead && richReferenceReads.has(operation))) && !(await mayReturnHistory(operation))) return failure('access_denied');
     return result;
   }

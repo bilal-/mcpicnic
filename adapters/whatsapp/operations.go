@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"go.mau.fi/whatsmeow/types"
 )
 
 type opError struct {
@@ -53,6 +55,7 @@ var (
 	// describing content, accounts or chats.
 	accountOffline      = because(unavailable, "account_offline")
 	historySessionEnded = because(unavailable, "history_session_ended")
+	invalidCursor       = because(invalid, "invalid_cursor")
 	historyBusy         = because(unavailable, "history_busy")
 	phoneRequestFailed  = because(unavailable, "phone_request_failed")
 	mediaDownloadFailed = because(unavailable, "media_download_failed")
@@ -106,6 +109,9 @@ type message struct {
 	Sender       string `json:"sender"`
 	Timestamp    string `json:"timestamp"`
 	Text         string `json:"text"`
+	// unnamed is the address of a sender without a push name. It never
+	// leaves the adapter; a contacts grant can turn it into a saved name.
+	unnamed types.JID
 }
 type thread struct {
 	ID    string `json:"conversation_id"`
@@ -256,6 +262,12 @@ func parseOperation(op string, r *http.Request, w http.ResponseWriter) (opInput,
 	if op == "whatsapp_history_details" && (len(in.Conversation) > 512 || len(in.MessageID) > 512 || (in.MessageID != "" && in.Conversation == "")) {
 		return in, invalid
 	}
+	// Every chat and message ID MCPicnic returns is an opaque 43-character
+	// token or a directory handle. Anything else cannot name a WhatsApp item,
+	// so reads report it as not found instead of an empty success.
+	if op != "send_message" && (in.Conversation != "" && !wellFormedChatID(in.Conversation) || in.MessageID != "" && !wellFormedItemID(in.MessageID)) {
+		return in, missing
+	}
 	if isFeedOperation(op) {
 		if err := validateFeedInput(op, in); err != nil {
 			return in, err
@@ -377,4 +389,24 @@ func (m *manager) handleOperation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, result)
+}
+
+func wellFormedChatID(id string) bool {
+	if _, ok := handleDirectory(id); ok {
+		return true
+	}
+	return wellFormedItemID(id)
+}
+
+// An opaque ID is the unpadded base64url form of a 32-byte HMAC.
+func wellFormedItemID(id string) bool {
+	if len(id) != 43 {
+		return false
+	}
+	for _, c := range id {
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
 }

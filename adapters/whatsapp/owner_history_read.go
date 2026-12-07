@@ -20,7 +20,7 @@ func (d *whatsappDevice) readOwnerHistory(ctx context.Context, grant, op string,
 	} // live phone page
 	if !d.ownerImportEnabled() {
 		if savedCursor {
-			return nil, invalid
+			return nil, invalidCursor
 		}
 		return nil, nil
 	}
@@ -31,7 +31,7 @@ func (d *whatsappDevice) readOwnerHistory(ctx context.Context, grant, op string,
 	var pos position
 	if savedCursor {
 		if in.Cursor == ownerPagePrefix {
-			return nil, invalid
+			return nil, invalidCursor
 		}
 		var err error
 		pos, err = d.archive.position(scope, strings.TrimPrefix(in.Cursor, ownerPagePrefix))

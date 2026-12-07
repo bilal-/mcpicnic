@@ -198,11 +198,11 @@ func (a *archive) position(scope, cursor string) (position, error) {
 	}
 	v, tag, ok := strings.Cut(cursor, ".")
 	if !ok || !hmac.Equal([]byte(tag), []byte(a.mac("cursor", scope, v))) {
-		return p, invalid
+		return p, invalidCursor
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(v)
 	if err != nil || json.Unmarshal(raw, &p) != nil {
-		return p, invalid
+		return p, invalidCursor
 	}
 	return p, nil
 }
