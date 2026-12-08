@@ -25,7 +25,15 @@ const reasonMessages = {
     media_size_mismatch: 'The downloaded attachment did not match its declared size, so it was discarded. Retry later.',
     adapter_timeout: 'The WhatsApp service did not answer within 25 seconds. Retry the request.',
     adapter_unreachable: 'MCPicnic could not reach the WhatsApp service. Retry later.',
-    invalid_adapter_response: 'The WhatsApp service returned a response MCPicnic could not check, so it was withheld. Retry the request.'
+    invalid_adapter_response: 'The WhatsApp service returned a response MCPicnic could not check, so it was withheld. Retry the request.',
+    upstream_unreachable: 'MCPicnic could not reach the other app\u2019s MCP server. Retry later.',
+    upstream_timeout: 'The other app\u2019s MCP server did not answer in time. Retry the request.',
+    upstream_error: 'The other app\u2019s MCP server returned an error for this call. Retry later.',
+    invalid_upstream_response: 'The other app\u2019s MCP server returned a response MCPicnic could not read, so it was withheld. Retry the request.'
+  },
+  access_denied: {
+    upstream_sign_in_required: 'The other app no longer accepts this account\u2019s sign-in. Link the account again in MCPicnic.',
+    upstream_tool_changed: 'The other app changed this tool since the account was approved. Approve the account again in MCPicnic before using it.'
   },
   invalid_input: {
     invalid_cursor: 'The cursor is not valid here. A cursor works only with the tool, account and arguments that returned it, and history cursors end with their ten-minute session. Repeat the request without the cursor.'
@@ -35,11 +43,14 @@ const reasonMessages = {
     media_unavailable: 'WhatsApp did not return a usable copy of this attachment, so retrying is unlikely to help. Open it on the phone.'
   },
   unsupported: {
-    attachment_too_large: 'The attachment exceeds the 1 MiB inline limit. Open it on the phone.'
+    attachment_too_large: 'The attachment exceeds the 1 MiB inline limit. Open it on the phone.',
+    upstream_result_too_large: 'The result exceeds the 1 MiB relay limit. Narrow the request, for example with a smaller page size.'
   }
 };
 // Only the hub can observe its own connection to an adapter.
-const hubReasons = new Set(['adapter_timeout', 'adapter_unreachable', 'invalid_adapter_response']);
+const hubReasons = new Set(['adapter_timeout', 'adapter_unreachable', 'invalid_adapter_response',
+  'upstream_unreachable', 'upstream_timeout', 'upstream_error', 'invalid_upstream_response',
+  'upstream_sign_in_required', 'upstream_tool_changed', 'upstream_result_too_large']);
 export const adapterReason = (reason) => (hubReasons.has(reason) ? undefined : reason);
 export const knownError = (code) => Object.hasOwn(errorMessages, code);
 export const knownReason = (code, reason) =>

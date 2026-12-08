@@ -35,6 +35,12 @@ npx wrangler secret put WHATSAPP_ADAPTER_TOKEN
 npx wrangler deploy
 ```
 
+To relay upstream MCP servers such as Linear (see [contracts/upstream.md](../../contracts/upstream.md)), also set `UPSTREAM_TOKEN_KEY` to another independent 64-character lowercase hex key. It encrypts the members' upstream tokens; losing it means every upstream account must be linked again. Without it the upstream routes return 404.
+
+```sh
+npx wrangler secret put UPSTREAM_TOKEN_KEY
+```
+
 Visit the Worker origin, sign in with your operator key, name the account and scan the QR code with WhatsApp. Open Claude’s custom connectors and enter `https://YOUR-HOST/mcp`. Select Connect, then choose accounts and actions in your operator console. The server validates Claude’s callback and uses PKCE. Keep your operator key and adapter bearer on your own infrastructure. Claude obtains its own revocable access token.
 
 ## Verify and operate

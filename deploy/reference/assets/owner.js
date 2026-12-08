@@ -118,13 +118,49 @@ async function renderAttempt(data) {
   }, 2000);
 }
 
+// Upstream routes answer 404 when the deployment has no UPSTREAM_TOKEN_KEY.
+const upstreams = () => fetch('/api/upstreams', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null));
+async function renderUpstreams(data) {
+  el('upstream-section').hidden = !data;
+  if (!data) return;
+  const select = el('upstream-app');
+  if (!select.options.length)
+    for (const app of data.apps) select.append(new Option(app.label, app.id));
+  const names = Object.fromEntries(data.apps.map((app) => [app.id, app.label]));
+  el('upstream-accounts').replaceChildren();
+  for (const row of data.connections)
+    item(el('upstream-accounts'), (names[row.app_id] ?? row.app_id) + ' · ' + row.label +
+      (row.status === 'ready' ? '' : ' · sign in again'), 'Unlink',
+      () => api('/api/upstreams/' + encodeURIComponent(row.app_id) + '/' + encodeURIComponent(row.connection_id), 'DELETE'));
+  if (!data.connections.length) item(el('upstream-accounts'), 'No linked accounts.');
+}
+// The provider returns here after sign-in; finish linking with this session right away.
+async function completeUpstreamLink() {
+  const params = new URLSearchParams(location.search);
+  const outcome = params.get('upstream'), link = params.get('link');
+  if (!outcome) return;
+  history.replaceState(null, '', location.pathname);
+  if (outcome !== 'complete' || !link) return message('Linking the account failed. Try again.');
+  const r = await fetch('/api/upstreams/complete', {
+    method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ link }) });
+  message(r.ok ? 'Account linked. Approve it for an assistant to use it.' : 'Linking the account failed. Try again.');
+}
+
 async function workspace() {
   show('workspace');
-  const [accounts, grants, pending] = await Promise.all([
+  // Each section loads on its own, so a WhatsApp outage leaves other apps and grants manageable.
+  const [accountsResult, grantsResult, pendingResult, linkedResult] = await Promise.allSettled([
     api('/manage/connections'),
     api('/api/grants'),
     api('/manage/pairings/current'),
+    upstreams(),
   ]);
+  const failed = [accountsResult, grantsResult, pendingResult, linkedResult].find((r) => r.status === 'rejected');
+  if (failed) message(failed.reason.message);
+  const accounts = accountsResult.value ?? { connections: [] };
+  const grants = grantsResult.value ?? { grants: [] };
+  const pending = pendingResult.value ?? null;
+  await renderUpstreams(linkedResult.value ?? null);
   el('accounts').replaceChildren();
   el('grants').replaceChildren();
   for (const row of accounts.connections) {
@@ -133,7 +169,8 @@ async function workspace() {
       'Unlink', () => api(accountPath, 'DELETE'),
       row.history?.catalogue && 'Turn off and erase pairing history', () => api(accountPath + '/history', 'DELETE'));
   }
-  if (!accounts.connections.length) item(el('accounts'), 'No linked accounts.');
+  if (accountsResult.status === 'rejected') item(el('accounts'), 'WhatsApp accounts are unavailable right now.');
+  else if (!accounts.connections.length) item(el('accounts'), 'No linked accounts.');
   for (const grant of grants.grants) {
     const row = item(el('grants'), grant.assistant.name, 'Revoke access', () =>
       api('/api/grants/' + encodeURIComponent(grant.id), 'DELETE'));
@@ -144,10 +181,32 @@ async function workspace() {
         await workspace();
         message('Permissions saved.');
       }));
+      // An upstream tool that changed is hidden until its account is approved again.
+      if (account.app_id !== 'whatsapp' && account.permissions.length) {
+        const again = document.createElement('button');
+        again.type = 'button';
+        again.className = 'quiet-action';
+        again.textContent = 'Approve current tools';
+        again.onclick = async () => {
+          again.disabled = true;
+          try {
+            const query = new URLSearchParams({ app_id: account.app_id, connection_id: account.connection_id });
+            await api('/api/grants/' + encodeURIComponent(grant.id) + '/permissions?' + query, 'PATCH',
+              { previous_permissions: account.permissions, permissions: account.permissions, reapprove: true });
+            await workspace();
+            message('Current tools approved.');
+          } catch (error) {
+            message(error.message);
+            again.disabled = false;
+          }
+        };
+        current.append(again);
+      }
     }
     row.append(list);
   }
-  if (!grants.grants.length) item(el('grants'), 'No assistant has access.');
+  if (grantsResult.status === 'rejected') item(el('grants'), 'Assistant access is unavailable right now.');
+  else if (!grants.grants.length) item(el('grants'), 'No assistant has access.');
   await renderAttempt(pending);
 }
 
@@ -193,6 +252,7 @@ async function start() {
   if (response.status === 401) return show('login');
   if (!response.ok) throw Error('Unable to check your session.');
   if (consenting) return consent();
+  await completeUpstreamLink();
   return workspace();
 }
 
@@ -227,6 +287,10 @@ on('cancel', 'click', async () => {
   clearTimeout(timer);
   await api('/manage/pairings/' + id, 'DELETE');
   await workspace();
+});
+on('upstream-link', 'submit', async () => {
+  const result = await api('/api/upstreams/link', 'POST', { app_id: el('upstream-app').value, label: el('upstream-label').value });
+  location.assign(result.redirect);
 });
 on('consent-form', 'submit', () => decide('allow'));
 on('deny', 'click', () => decide('deny'));

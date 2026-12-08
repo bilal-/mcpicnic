@@ -5,6 +5,7 @@ import historyActions from '../contracts/history-actions.json' with { type: 'jso
 import messageActions from '../contracts/message-actions.json' with { type: 'json' };
 import feedActions from '../contracts/feed-actions.json' with { type: 'json' };
 import schemas from '../contracts/tools.schema.json' with { type: 'json' };
+import { upstreamApps, upstreamCapabilities } from './upstream.mjs';
 
 // Register only operator-reviewed manifests and delivery addresses. Clients cannot choose the branding shown at consent.
 export const assistants = {
@@ -147,6 +148,9 @@ export const apps = {
     )
   }
 };
+// Upstream apps publish their reviewed tools per connection; see upstream.mjs.
+for (const app of Object.values(upstreamApps))
+  apps[app.id] = { id: app.id, upstream: true, capabilities: upstreamCapabilities(app), operations: {} };
 export function publicAssistant(id) {
   const { name } = assistants[id];
   return { id, name };

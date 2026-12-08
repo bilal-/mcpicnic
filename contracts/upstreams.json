@@ -1,0 +1,37 @@
+{
+  "apps": {
+    "linear": {
+      "label": "Linear",
+      "description": "Issues, projects and teams in a Linear workspace.",
+      "endpoint": "https://mcp.linear.app/mcp",
+      "origins": [
+        "https://mcp.linear.app"
+      ],
+      "scopes": [
+        "read"
+      ],
+      "tools": {
+        "list_issues": {
+          "mode": "read",
+          "label": "List issues",
+          "description": "List and filter issues in the workspace."
+        },
+        "get_issue": {
+          "mode": "read",
+          "label": "Read an issue",
+          "description": "Read one issue's details."
+        },
+        "list_teams": {
+          "mode": "read",
+          "label": "List teams",
+          "description": "List the workspace's teams."
+        },
+        "list_projects": {
+          "mode": "read",
+          "label": "List projects",
+          "description": "List and filter projects in the workspace."
+        }
+      }
+    }
+  }
+}
