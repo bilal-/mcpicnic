@@ -13,11 +13,14 @@ async function currentOwner(request, env) {
     .find((v) => v.startsWith(sessionName + '='))
     ?.slice(sessionName.length + 1);
   if (!validToken(token)) return null;
-  return env.AUTH.prepare(
+  const tokenHash = await hash(token);
+  const owner = await env.AUTH.prepare(
     "SELECT google_subject FROM invites WHERE email='owner' AND EXISTS (SELECT 1 FROM owner_sessions WHERE token_hash=? AND expires_at>?)",
   )
-    .bind(await hash(token), now())
+    .bind(tokenHash, now())
     .first();
+  // The session ID lets the hub bind an account link to the session that started it.
+  return owner && { ...owner, session: tokenHash };
 }
 
 async function authenticate(request, env) {

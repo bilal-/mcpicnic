@@ -1,5 +1,6 @@
 import { assistants, apps, supportedOperations, publicAssistant } from './catalog.mjs';
 import { connections } from './adapters.mjs';
+import { upstreamConnections, upstreamPins } from './upstream.mjs';
 import {
   challenge,
   empty,
@@ -193,6 +194,12 @@ async function pending(req, db, id) {
   ).first();
 }
 function permissionOptions(app, assistant) {
+  // Every reviewed upstream tool is a read in the pilot.
+  if (app.upstream) {
+    // Only the tools this assistant's manifest lists can be granted to it.
+    const capabilities = app.capabilities.filter((cap) => assistant.operations.includes(cap.id.replace('.', '__')));
+    return { capabilities, read_only_permissions: capabilities.map((cap) => cap.id) };
+  }
   const operations = supportedOperations(app, assistant).map(([, operation]) => operation);
   const requirements = operations.map(operation => operation.required);
   const offered = app.capabilities.flatMap(capability => {
@@ -215,7 +222,10 @@ async function consentAccounts(env, subject, assistant, fetcher) {
     const options = permissionOptions(app, assistant);
     if (options.capabilities.length) permitted.set(app.id, options);
   }
-  const accounts = await connections(env, subject, fetcher, [...permitted.keys()]);
+  const accounts = [
+    ...(await connections(env, subject, fetcher, [...permitted.keys()].filter((id) => !apps[id].upstream))),
+    ...(await upstreamConnections(env, subject)).filter((account) => permitted.has(account.app_id))
+  ];
   return accounts.map((account) => ({ ...account, ...permitted.get(account.app_id) }));
 }
 function selected(picks, accounts) {
@@ -290,6 +300,14 @@ async function consent(req, env, account, fetcher) {
   const accounts = await consentAccounts(env, account.google_subject, assistants[row.assistant_id], fetcher);
   const choices = selected(input.connections, accounts);
   if (!choices) return json({}, 400);
+  // The grant approves the upstream schemas seen now; a later change hides the tool until approved again.
+  try {
+    for (const choice of choices)
+      if (apps[choice.app_id].upstream)
+        choice.pins = await upstreamPins(env, account.google_subject, choice.app_id, choice.connection_id, choice.permissions, fetcher);
+  } catch {
+    return json({ error: 'upstream_unavailable' }, 502);
+  }
   const grant = randomToken(),
     code = randomToken(),
     time = now();
@@ -309,11 +327,12 @@ async function consent(req, env, account, fetcher) {
     ...choices.map((choice) =>
       query(
         db,
-        'INSERT INTO hub_connections (grant_id,app_id,connection_id,label,permissions) SELECT id,?,?,?,? FROM hub_grants WHERE id=?',
+        'INSERT INTO hub_connections (grant_id,app_id,connection_id,label,permissions,pins) SELECT id,?,?,?,?,? FROM hub_grants WHERE id=?',
         choice.app_id,
         choice.connection_id,
         choice.label,
         JSON.stringify(choice.permissions),
+        choice.pins ? JSON.stringify(choice.pins) : null,
         grant
       )
     ),
@@ -450,7 +469,8 @@ async function exchange(req, db, url, revoke) {
     scope: 'mcp'
   });
 }
-async function accountPermissions(req, db, subject, grantId) {
+async function accountPermissions(req, env, subject, grantId, fetcher) {
+  const db = env.AUTH;
   if (!['GET', 'PATCH'].includes(req.method)) return empty(405, { Allow: 'GET, PATCH' });
   if (req.method === 'PATCH' && !sameOrigin(req)) return json({}, 403);
   const params = new URL(req.url).searchParams;
@@ -458,7 +478,7 @@ async function accountPermissions(req, db, subject, grantId) {
   if (!appId || !connectionId) return json({}, 400);
   const activeGrant = 'SELECT id FROM hub_grants WHERE id=? AND subject=? AND access_hash IS NOT NULL AND expires_at>?';
   const row = await query(db,
-    'SELECT a.permissions,c.assistant_id FROM hub_connections a JOIN hub_grants g ON g.id=a.grant_id JOIN hub_clients c ON c.id=g.client_id WHERE a.app_id=? AND a.connection_id=? AND a.grant_id IN (' + activeGrant + ')',
+    'SELECT a.permissions,a.pins,c.assistant_id FROM hub_connections a JOIN hub_grants g ON g.id=a.grant_id JOIN hub_clients c ON c.id=g.client_id WHERE a.app_id=? AND a.connection_id=? AND a.grant_id IN (' + activeGrant + ')',
     appId, connectionId, grantId, subject, now()).first();
   if (!row || !Object.hasOwn(apps, appId) || !assistants[row.assistant_id]) return json({}, 404);
   const options = permissionOptions(apps[appId], assistants[row.assistant_id]);
@@ -476,18 +496,38 @@ async function accountPermissions(req, db, subject, grantId) {
   const accepted = options.capabilities.filter(cap => chosen.has(cap.id));
   if (accepted.length !== next.length || accepted.some(cap => cap.requires?.some(id => !chosen.has(id)))) return json({}, 400);
   if (JSON.stringify(input.previous_permissions) !== JSON.stringify(permissions)) return err('permissions_changed', 409);
+  const chosenIds = accepted.map(cap => cap.id);
+  // An upstream account approves the tool schemas seen now when a tool is added
+  // or the member asks to approve again. Removing tools needs no upstream, so
+  // narrowing a grant works while the other app is unavailable.
+  let pins = null;
+  if (apps[appId].upstream) {
+    const adds = chosenIds.some(id => !permissions.includes(id));
+    if (adds || input.reapprove === true) {
+      try {
+        pins = await upstreamPins(env, subject, appId, connectionId, chosenIds, fetcher);
+      } catch {
+        return err('upstream_unavailable', 502);
+      }
+      if (!pins) return json({}, 404);
+    } else {
+      const kept = JSON.parse(row.pins ?? '{}');
+      pins = Object.fromEntries(Object.entries(kept).filter(([name]) => chosenIds.includes(appId + '.' + name)));
+    }
+  }
   // The owner, live grant and previous selection must still match at the moment the write commits.
   const result = await query(db,
-    'UPDATE hub_connections SET permissions=? WHERE app_id=? AND connection_id=? AND permissions=? AND grant_id IN (' + activeGrant + ')',
-    JSON.stringify(accepted.map(cap => cap.id)), appId, connectionId, row.permissions, grantId, subject, now()).run();
+    'UPDATE hub_connections SET permissions=?,pins=? WHERE app_id=? AND connection_id=? AND permissions=? AND pins IS ? AND grant_id IN (' + activeGrant + ')',
+    JSON.stringify(chosenIds), pins && JSON.stringify(pins), appId, connectionId, row.permissions, row.pins, grantId, subject, now()).run();
   return result.meta.changes ? empty(204) : err('permissions_changed', 409);
 }
 
-async function grants(req, db, account, path) {
+async function grants(req, env, account, path, fetcher) {
+  const db = env.AUTH;
   if (!account) return json({}, 401);
   const subject = account.google_subject;
   const editor = path.match(/^\/api\/grants\/([a-f0-9]{64})\/permissions$/);
-  if (editor) return accountPermissions(req, db, subject, editor[1]);
+  if (editor) return accountPermissions(req, env, subject, editor[1], fetcher);
   if (req.method === 'GET' && path === '/api/grants') {
     const { results } = await query(
       db,
@@ -545,7 +585,7 @@ export async function oauth(req, env, account, fetcher) {
   if (path.startsWith('/.well-known/'))
     return req.method === 'GET' ? discovery(path, url.origin) : empty(405, { Allow: 'GET' });
   if (path === '/api/consent') return consent(req, env, account, fetcher);
-  if (path.startsWith('/api/grants')) return grants(req, env.AUTH, account, path);
+  if (path.startsWith('/api/grants')) return grants(req, env, account, path, fetcher);
   if (path === '/oauth/authorize')
     return req.method === 'GET' ? authorize(req, env.AUTH, url) : empty(405, { Allow: 'GET' });
   if (req.method !== 'POST') return empty(405, { Allow: 'POST' });

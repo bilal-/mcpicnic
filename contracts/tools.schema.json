@@ -229,7 +229,7 @@
         "code": { "enum": ["invalid_input", "access_denied", "provider_forbidden", "provider_request_rejected", "not_found", "wrong_item_kind", "unsupported", "needs_pairing", "temporarily_unavailable", "conflict", "delivery_unknown"] },
         "message": { "type": "string", "minLength": 1 },
         "provider_reason": { "enum": ["invite_permission", "not_participating", "not_authorized", "forbidden", "bad_request", "not_allowed", "not_acceptable"] },
-        "reason": { "enum": ["account_offline", "invalid_cursor", "history_session_ended", "history_busy", "phone_request_failed", "media_download_failed", "media_size_mismatch", "media_expired", "media_unavailable", "attachment_too_large", "adapter_timeout", "adapter_unreachable", "invalid_adapter_response"] }
+        "reason": { "enum": ["account_offline", "invalid_cursor", "history_session_ended", "history_busy", "phone_request_failed", "media_download_failed", "media_size_mismatch", "media_expired", "media_unavailable", "attachment_too_large", "adapter_timeout", "adapter_unreachable", "invalid_adapter_response", "upstream_unreachable", "upstream_timeout", "upstream_error", "invalid_upstream_response", "upstream_sign_in_required", "upstream_tool_changed", "upstream_result_too_large"] }
       }
     },
     "whatsapp_list_community_groups_input": {"$ref": "account-actions.json#/whatsapp_list_community_groups/input"},

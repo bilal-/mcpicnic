@@ -61,7 +61,11 @@
     "whatsapp_star_message",
     "whatsapp_pin_message",
     "whatsapp_create_event",
-    "whatsapp_respond_to_event"
+    "whatsapp_respond_to_event",
+    "linear__list_issues",
+    "linear__get_issue",
+    "linear__list_teams",
+    "linear__list_projects"
   ],
   "transport": "mcp-streamable-http",
   "setup_docs": "https://mcpicnic.com/guide#claude"

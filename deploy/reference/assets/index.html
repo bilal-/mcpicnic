@@ -19,5 +19,7 @@
 <p id="history-help">WhatsApp can include recent message text in the pairing transfer. The chat-list-only choice discards that text after finding chats and references. Save names, identifiers and a message reference for up to 1,000 chats for 30 days and, optionally, up to 1,000 searchable texts. The text window starts when a message was sent. You can erase the import while keeping this account linked.</p>
 </fieldset><button>Link account</button></form>
 <div id="pending" hidden><p>In WhatsApp on your phone, open <strong>Linked devices → Link a device</strong> and scan the code.</p><p id="pair-history"></p><img id="qr" alt="WhatsApp pairing code"><button id="cancel">Cancel pairing</button></div></section>
+<section id="upstream-section" hidden><h2>Other apps</h2><p>Link accounts on other apps’ MCP servers. Assistants see each app’s approved tools once, with a choice of account.</p><ul id="upstream-accounts"></ul>
+<form id="upstream-link"><label>App <select id="upstream-app"></select></label> <label>Account name <input id="upstream-label" maxlength="64" placeholder="Work" required></label> <button>Link account</button></form></section>
 <section><h2>Assistants</h2><p>Add this custom connector URL in Claude, then choose <strong>Connect</strong> and approve access here.</p><code id="endpoint"></code><ul id="grants"></ul></section>
 </div></main></body></html>
